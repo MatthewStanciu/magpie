@@ -181,6 +181,10 @@ fn record_folders(db: &Inbox, previous: &[PathBuf; 3], current: &[PathBuf; 3]) -
 // All album siblings enter the same inventory, even without a discovery.
 pub fn scan(db: &mut Inbox, home: &Path) -> Result<LinkedFiles> {
     let lib = Library::scan(home, TARGET)?;
+    let prefix = crate::config::get()
+        .playlist_prefix
+        .as_deref()
+        .map(str::to_lowercase);
     let first = setting(db, "baseline")?.is_none();
     let previous_folders = previous_folders(db, home)?;
     let folders = crate::config::get().folders(home);
@@ -194,7 +198,15 @@ pub fn scan(db: &mut Inbox, home: &Path) -> Result<LinkedFiles> {
         let previous = known.remove(&f.path);
         let same = previous.as_ref().filter(|v| v.stamp == sig);
         let moved = f.status == View::Moved;
-        let filed = !moved && f.playlists.iter().any(|n| filing::number(n).is_some());
+        // A collection match is sufficient without a playlist. Otherwise an
+        // earlier playlist in the same series still counts as filed.
+        let filed = f.status == View::Filed
+            || (!moved
+                && prefix.as_ref().is_some_and(|prefix| {
+                    f.playlists
+                        .iter()
+                        .any(|n| filing::number_in(n, prefix).is_some())
+                }));
         let mut item = if let Some(t) = f.track {
             Local {
                 path: f.path,
@@ -381,6 +393,18 @@ fn copied_library_album() -> Result<()> {
                 .starts_with(&home),
         "test home required"
     );
+    assert!(crate::config::get().playlist_prefix.is_none());
+    let read_playlists = || -> Result<_> {
+        use rekord_ripper::{db::MasterDb, playlists};
+        let rb = MasterDb::open()?;
+        rb.conn.execute_batch("PRAGMA query_only=ON; BEGIN;")?;
+        let tree = playlists::tree(&rb)?;
+        let members = rb.conn.prepare("SELECT PlaylistID,ContentID,TrackNo FROM djmdSongPlaylist WHERE coalesce(rb_local_deleted,0)=0 ORDER BY PlaylistID,TrackNo,ContentID")?
+            .query_map([],|r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok((tree, members))
+    };
+    let before = read_playlists()?;
     let mut db = Inbox::init(rusqlite::Connection::open(home.join("album-test.sqlite"))?)?;
     let mut watcher = Watch::default();
     let mut dl = Downloads::default();
@@ -445,6 +469,18 @@ fn copied_library_album() -> Result<()> {
     );
     watcher.run(&mut db, &home, true)?;
     assert_eq!(inventory(&db)?.iter().filter(|e| e.automatic()).count(), 0);
+    let scan = Library::scan(&home, TARGET)?;
+    assert_eq!(scan.target, "Collection");
+    assert_eq!(scan.count(View::Filed), 2);
+    assert!(
+        scan.files
+            .iter()
+            .all(|f| f.playlists.is_empty() && f.track.is_some())
+    );
+    assert!(
+        before == read_playlists()?,
+        "Playlist tree or membership changed"
+    );
     Ok(())
 }
 

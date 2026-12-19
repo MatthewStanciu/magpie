@@ -18,7 +18,7 @@ pub struct Settings {
     pub singles: PathBuf,
     pub albums: PathBuf,
     pub downloads: PathBuf,
-    pub playlist_prefix: String,
+    pub playlist_prefix: Option<String>,
     pub ssh_host: Option<String>,
 }
 
@@ -29,7 +29,7 @@ impl Default for Settings {
             singles: "Documents/dj".into(),
             albums: "Documents/albums".into(),
             downloads: "Downloads".into(),
-            playlist_prefix: "all ".into(),
+            playlist_prefix: None,
             ssh_host: None,
         }
     }
@@ -60,7 +60,9 @@ impl Settings {
         if let Some(host) = &self.ssh_host {
             validate_host(host)?;
         }
-        validate_prefix(&self.playlist_prefix)?;
+        if let Some(prefix) = &self.playlist_prefix {
+            validate_prefix(prefix)?;
+        }
         let folders = self.folders(home);
         for (i, p) in folders.iter().enumerate() {
             check_path(p)?;
@@ -94,11 +96,13 @@ impl Settings {
             "  Downloads           {}",
             display_path(home, &downloads)
         )?;
-        writeln!(
-            out,
-            "  Rekordbox           {}1, {}2, …",
-            self.playlist_prefix, self.playlist_prefix
-        )?;
+        match &self.playlist_prefix {
+            Some(prefix) => writeln!(
+                out,
+                "  Rekordbox           Collection + {prefix}1, {prefix}2, …"
+            )?,
+            None => writeln!(out, "  Rekordbox           Collection only")?,
+        }
         writeln!(
             out,
             "  SSH host            {}",
@@ -340,7 +344,7 @@ fn suggestions(home: &Path) -> Settings {
             .map(String::from);
         if let Some(prefix) = value("MAGPIE_PLAYLIST_PREFIX").filter(|s| validate_prefix(s).is_ok())
         {
-            settings.playlist_prefix = prefix.into();
+            settings.playlist_prefix = Some(prefix.into());
         }
     }
     settings
@@ -407,18 +411,34 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
             }
             writeln!(
                 self.output,
-                "\nWhich Rekordbox playlist should Magpie use?\nEnter a name like All 1 or DJ/All 1. Magpie uses the highest number in the series."
+                "\nMagpie adds tracks to your Rekordbox Collection."
             )?;
-            s.playlist_prefix = self.ask(
-                "Example playlist",
-                &format!("{}1", s.playlist_prefix),
-                |v| resolve_series(v, &series),
-            )?;
-            if !series.contains(&s.playlist_prefix) {
+            let default = if let Some(prefix) = &s.playlist_prefix {
                 writeln!(
                     self.output,
-                    "Could not verify this series. Make sure {}1 exists in Rekordbox before importing.",
-                    s.playlist_prefix
+                    "Press Enter to keep this playlist or type - for Collection only."
+                )?;
+                format!("{prefix}1")
+            } else {
+                writeln!(
+                    self.output,
+                    "Press Enter to skip playlists, or enter a name like All 1 or DJ/All 1."
+                )?;
+                "Collection only".into()
+            };
+            s.playlist_prefix = self.ask("Playlist (optional)", &default, |v| {
+                if v == "-" || v.eq_ignore_ascii_case("collection only") {
+                    Ok(None)
+                } else {
+                    resolve_series(v, &series).map(Some)
+                }
+            })?;
+            if let Some(prefix) = &s.playlist_prefix
+                && !series.contains(prefix)
+            {
+                writeln!(
+                    self.output,
+                    "Could not verify this series. Make sure {prefix}1 exists in Rekordbox before importing."
                 )?;
             }
             s.ssh_host = self.ask(
@@ -544,7 +564,7 @@ mod tests {
         let answers = "https://soundcloud.com/example-dj/likes?si=demo\n~/My Tracks\n~/Music/Albums\n~/New Files\nWeekend crates 3\nmy-host\ny\n";
         let s = run(&home, Settings::default(), answers)?.unwrap();
         assert_eq!(s.soundcloud.as_deref(), Some("example-dj"));
-        assert_eq!(s.playlist_prefix, "Weekend crates ");
+        assert_eq!(s.playlist_prefix.as_deref(), Some("Weekend crates "));
         assert_eq!(s.singles, home.join("My Tracks"));
         assert_eq!(s.ssh_host.as_deref(), Some("my-host"));
         assert!(!s.albums.exists());
@@ -565,13 +585,31 @@ mod tests {
     }
 
     #[test]
+    fn playlist_can_be_skipped_cleared_and_reenabled() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().canonicalize()?;
+        let old = run(&home, Settings::default(), "\n\n\n\nDJ/All 2\n\ny\n")?.unwrap();
+        save(&home, &old)?;
+        let previous = read(&home)?.unwrap();
+        assert_eq!(previous.playlist_prefix.as_deref(), Some("DJ/All "));
+        let keep = run(&home, previous, "\n\n\n\n\n\ny\n")?.unwrap();
+        assert_eq!(keep, old);
+        let cleared = run(&home, keep, "\n\n\n\n-\n\ny\n")?.unwrap();
+        assert!(cleared.playlist_prefix.is_none());
+        save(&home, &cleared)?;
+        let restored = run(&home, read(&home)?.unwrap(), "\n\n\n\nDJ/All 3\n\ny\n")?.unwrap();
+        assert_eq!(restored, old);
+        Ok(())
+    }
+
+    #[test]
     fn bad_input_can_be_corrected_before_saving() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let home = dir.path().canonicalize()?;
         let s = run(&home,Settings::default(),
             "https://example.com/user\n@sample\n../bad\n~/A\n~/A/Records\n\nAll 0\nDJ#7\n-oProxyCommand\n-\n\n\n~/B\n\n\n\ny\n")?.unwrap();
         assert_eq!(s.albums, home.join("B"));
-        assert_eq!(s.playlist_prefix, "DJ#");
+        assert_eq!(s.playlist_prefix.as_deref(), Some("DJ#"));
         assert_eq!(s.soundcloud.as_deref(), Some("sample"));
         assert!(!home.join("A").exists());
         Ok(())
@@ -601,6 +639,8 @@ mod tests {
         };
         let settings = wizard.run(&home, Settings::default())?.unwrap();
         let text = String::from_utf8(wizard.output)?;
+        assert!(text.contains("Playlist (optional) [Collection only]"));
+        assert!(!text.contains("Could not verify this series"));
         assert!(text.contains("Individual tracks [~/Documents/dj]"));
         assert!(text.contains("Albums [~/Documents/albums]"));
         assert!(text.contains("Where does your browser save downloads? [~/Downloads]"));
@@ -621,7 +661,7 @@ mod tests {
         assert_eq!(s.folders(&home), Settings::default().folders(&home));
         assert_eq!(s.soundcloud, None);
         assert_eq!(s.ssh_host, None);
-        assert_eq!(s.playlist_prefix, "all ");
+        assert_eq!(s.playlist_prefix, None);
         fs::create_dir_all(&s.albums)?;
         std::os::unix::fs::symlink(&s.albums, home.join("link"))?;
         let mut bad = s.clone();

@@ -1,12 +1,12 @@
 # Magpie
 
-A terminal app for DJs on macOS. Magpie brings SoundCloud likes and links from Apple Shortcuts into one queue, finds places to get each release, and adds downloaded music to Rekordbox and a numbered playlist. It runs on demand. Press **q** to quit.
+A terminal app for DJs on macOS. Magpie brings SoundCloud likes and links from Apple Shortcuts into one queue, finds places to get each release, and adds downloaded music to your Rekordbox Collection. You can also have it file tracks in a numbered playlist. It runs on demand. Press **q** to quit.
 
 **Start in preview mode.** Live mode can move audio out of Downloads, edit the Rekordbox database and prune old Rekord Ripper backups. Back up your library before your first live session.
 
 ## First launch
 
-Install stable Rust and Cargo, `yt-dlp`, `curl`, FFmpeg (including `ffprobe`) and the `rekord-ripper` CLI. In Rekordbox, create a regular playlist named `all 1` or choose an existing numbered series. Close Rekordbox. From the project directory, run
+Install stable Rust and Cargo, `yt-dlp`, `curl`, FFmpeg (including `ffprobe`) and the `rekord-ripper` CLI. Close Rekordbox. From the project directory, run
 
 ```sh
 cargo build --release --locked
@@ -21,8 +21,10 @@ Magpie walks you through setup on the first interactive launch and opens the das
 | SoundCloud | A public profile URL or handle. Leave it off to use only shared links. |
 | Singles and albums | Two separate folders. The defaults are `~/Documents/dj` and `~/Documents/albums`. |
 | Browser downloads | Where your browser saves music, normally `~/Downloads`. Keep all three folders separate and on the same volume as your home directory for automatic moves. |
-| Rekordbox | An example playlist such as `Club picks 3` or `DJ/Club picks 3`. Review the folder in the summary. Magpie finds the highest number and creates the next playlist in the same folder when it reaches 1,000 tracks. |
+| Rekordbox playlist | Press **Enter** during first setup for **Collection only**. To file tracks in a playlist too, enter an existing numbered playlist such as `Club picks 3` or `DJ/Club picks 3`. |
 | SSH host | Optional. Leave it off unless you have set up the remote sharing helper described below. |
+
+To switch an existing setup to **Collection only**, run `magpie setup`, type **-** at the playlist prompt and confirm. Pressing **Enter** keeps an existing selection. In Collection only mode, Magpie leaves playlists untouched and treats tracks already in your Collection as filed.
 
 Magpie creates missing folders after you confirm. Changing paths leaves your existing files in place. The first scan of a new music folder puts existing unfiled tracks in **Downloaded** for review. A new browser folder starts watching from its first scan. In this guide, Downloads means your chosen browser folder.
 
@@ -38,7 +40,7 @@ magpie             # Live mode, including automatic moves and Rekordbox imports
 
 **Preview saves changes to Magpie's own database**, including your exclusions and matches. It leaves Downloads, the music folders and Rekordbox alone. The first successful inventory establishes the review backlog. Later scans can queue newly discovered files for the next live session.
 
-**Close Rekordbox before using live mode.** Keep it closed until Magpie has finished filing and you have quit. Magpie checks for a running Rekordbox process before edits, makes backups through Rekord Ripper and verifies playlist membership after writing. Backups and undo notes live in `~/Library/Application Support/rekord-ripper/backups` and can take up substantial disk space. A batch can partially succeed. Check **Downloaded** for errors before trying again. Analysis and USB export are handled in Rekordbox.
+**Close Rekordbox before using live mode.** Keep it closed until Magpie has finished filing and you have quit. Magpie checks for a running Rekordbox process before edits, makes backups through Rekord Ripper and verifies Collection entries and any requested playlist membership after writing. Backups and undo notes live in `~/Library/Application Support/rekord-ripper/backups` and can take up substantial disk space. A batch can partially succeed. Check **Downloaded** for errors before trying again. Analysis and USB export are handled in Rekordbox.
 
 ## Rekordbox backups
 
@@ -63,7 +65,7 @@ Magpie immediately shows the saved queue, then refreshes public SoundCloud likes
 | --- | --- |
 | Wanted | Saved likes and shared links with no confident file match |
 | Downloaded | Local tracks awaiting review, import, playlist placement or relocation |
-| Filed | Discoveries matched to any numbered All playlist and newly filed local tracks |
+| Filed | Discoveries and new files added to the Collection and, if selected, a playlist in your series |
 | Excluded | Recordings longer than 15 minutes and items excluded with **x** |
 
 Use **Tab** or **←/→** to switch tabs, **j/k** or **↓/↑** to move, **/** to search, **Enter** to apply and **Esc** to clear a filter. **l** opens the complete library audit.
@@ -98,7 +100,7 @@ The bulk view and confirmation screen show a **Bandcamp total in USD** for the r
 3. Wait for prices. Magpie prefers the containing album when Bandcamp lists one. **a** switches between the album and its track. For an album link, a single is available when Magpie can identify its track. **$** edits the amount in the displayed currency. Name-your-price items default to approximately US$1 using the ECB reference feed when available. Unknown amounts and free-only releases require manual attention. Albums include the whole release even when you skip a separate request for one of their tracks.
 4. Press **b** for Bandcamp only, or **B** for every checked source. Review the exact list and press **y**. **Esc** cancels. Repeat URLs and known tracks covered by an album are counted once. Press **d** to watch the downloads.
 5. When you approve a batch containing Bandcamp releases, Magpie opens **Magpie Cart** in Arc. If there are no new Bandcamp picks, **b** reopens the current approvals. You can also use **Extensions → Magpie Cart** in Arc. Use **Refresh from Magpie** if an existing tab shows an older list. Uncheck any releases you want to omit and click **Add checked releases to cart**. Keep the tab open until you see the verified count. Magpie checks the selected release links on a fresh Bandcamp page, retries missing releases once and checks the entire selection again. It names any remaining misses and stops if it cannot read the cart or confirm a price. Review the cart on Bandcamp and handle checkout yourself. Changes in Magpie do not remove items already in the website cart. Free downloads, login prompts, artist gates and checkout stay in the browser. **n** opens approved pages one at a time and **o** opens the selected page.
-6. Download purchases in FLAC to Downloads. Leave Magpie running. It watches for stable downloads and checks approved Bandcamp album ZIPs named like `Artist - Release.zip`. It requires matching album and artist tags and the expected track count before moving staged audio into a new folder in your albums folder. Magpie saves covers, PDFs and text files alongside the album. After a live scan confirms every track is in a numbered All playlist and the extracted files are intact, it moves the original ZIP to macOS Trash. A changed ZIP, missing track or extra, or unsupported file inside keeps the ZIP in Downloads. Pending checks survive a restart. Preview never moves ZIPs, and archives imported before version 0.8.2 stay untouched. Check **Downloaded** and **Filed**. Unpack ambiguous releases manually and use **m** for missed matches.
+6. Download purchases in FLAC to Downloads. Leave Magpie running. It watches for stable downloads and checks approved Bandcamp album ZIPs named like `Artist - Release.zip`. It requires matching album and artist tags and the expected track count before moving staged audio into a new folder in your albums folder. Magpie saves covers, PDFs and text files alongside the album. After a live scan confirms every track is filed and the extracted files are intact, it moves the original ZIP to macOS Trash. A changed ZIP, missing track or extra, or unsupported file inside keeps the ZIP in Downloads. Pending checks survive a restart. Preview never moves ZIPs, and archives imported before version 0.8.2 stay untouched. Check **Downloaded** and **Filed**. Unpack ambiguous releases manually and use **m** for missed matches.
 
 The Arc helper is an unpacked Chromium extension from [ops/magpie-cart](ops/magpie-cart). It needs access to Bandcamp pages. If reinstalling, load this directory from Manage Extensions → Developer mode → Load unpacked. Keep the folder in place. Magpie writes only approved release details, URLs and prices to the extension’s private, ignored `batch.json` file. A live inventory scan removes resolved releases from the extension list. Open review tabs check for removals every five seconds while visible, preserving your other checkboxes. Pasted lists stay manual. The extension does not read Downloads or change the website cart during a refresh. No server is required. Run `magpie cart --export` to refresh that file from outstanding approvals or **c** in the batch view to copy a list for manual paste. `magpie cart` refreshes public prices and lists candidates without approving them.
 
@@ -187,11 +189,11 @@ Sky uses the `sky-music` volume at `/mnt/sky-music`. The server helper in [ops/m
 ## What gets imported
 
 - The scanner checks your singles and albums folders recursively about every five seconds. New audio in either location is eligible even without a corresponding like or shared link. Save singles to the first folder and extracted album folders to the second. There is no need for date folders.
-- Existing files missing from the collection or every numbered All playlist start in **Review**. Leave them in **Downloaded** for review, approve individual tracks or approve a tagged album. Possible moves stay out of automatic imports. Use **Library → Moved** to inspect them and relocate them in Rekordbox.
+- Existing files missing from the Collection or from your selected playlist series start in **Review**. Leave them in **Downloaded** for review, approve individual tracks or approve a tagged album. Possible moves stay out of automatic imports. Use **Library → Moved** to inspect them and relocate them in Rekordbox.
 - In live mode Magpie also checks your configured Downloads folder for files and folders created since the first inventory. A unique artist and title match can move a stable download into your singles folder. Magpie also checks long, distinctive titles where the artist credit moved into the title, or an untagged filename adds a tempo like `175bpm`. These matches require a duration within two seconds and preserve mix names.
 - When multiple tracks in a dedicated subfolder share an album tag, a match moves the folder to your albums folder in one step. Artwork, PDFs and text files travel with it. Mixed or unfinished album folders stay in Downloads for review.
 - Moves require the same filesystem and never overwrite existing files or merge folders. If the current Rekordbox scan already references a source track, Magpie leaves that track or its entire album in place. Earlier copies remain untouched. Unzip purchases manually unless they match an approved album ZIP as described above. For ambiguous, untagged or multi-disc releases, put the full extracted release in your albums folder yourself.
-- Files must be stable across two scans. Magpie checks new audio for decoding errors, adds missing Collection entries, and fills the highest numbered playlist in your series (by default, `all N`). At 1,000 entries, the next track starts the next playlist in the series. Tracks in earlier All playlists stay there.
+- Files must be stable across two scans. Magpie checks new audio for decoding errors and adds missing Collection entries. If you chose a playlist series, it fills the highest numbered playlist and creates the next one in the same folder at 1,000 entries. Tracks in earlier playlists in that series stay there.
 - File identity and playlist membership drive imports. Discovery matching uses metadata, names and duration. It can miss aliases or confuse versions. Separate copies of the same recording can become separate Collection entries.
 
 ## Save to Magpie
@@ -228,16 +230,16 @@ Run `magpie library` for an offline check or press `l` on the dashboard. Magpie 
 | View | What you see |
 | --- | --- |
 | Unimported | Files without a linked collection entry or a unique move candidate |
-| Unlisted | Imported files with no regular playlist |
-| Elsewhere | Files in other regular playlists only, including your earlier all playlists |
+| Unlisted | Imported files with no regular playlist (playlist view only) |
+| Elsewhere | Files in other regular playlists, including earlier ones in your series (playlist view only) |
 | Moved | Possible matches for missing paths, with the old path and playlists shown for review |
-| Filed | Files linked to the target playlist, the highest numbered All playlist by default |
+| Filed | Files linked to the Collection, or to the target playlist if one is selected |
 
-Use **Tab** or the left and right arrows to switch groups. Press **/** to filter paths within the group, **Enter** to apply, and **Esc** to clear. Use **j/k** or the up and down arrows to select a file, **f** to reveal it in Finder, **r** to rescan, and **q** to go back. Each scan reads the current saved state.
+Use `--playlist` to check a specific playlist without changing your saved destination. Use **Tab** or the left and right arrows to switch groups. Press **/** to filter paths within the group, **Enter** to apply, and **Esc** to clear. Use **j/k** or the up and down arrows to select a file, **f** to reveal it in Finder, **r** to rescan, and **q** to go back. Each scan reads the current saved state.
 
 ```sh
 magpie library --list                        # Print unimported files
-magpie library --view unlisted               # Start on files without a playlist
+magpie library --playlist 'all 2' --view unlisted  # Show tracks in no playlist
 magpie library --playlist 'all 2'            # Check against another playlist
 magpie library --json                        # Full scan, including playlist paths
 ```

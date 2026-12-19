@@ -24,7 +24,7 @@ pub enum View {
     Elsewhere,
     /// Possible relocations for broken paths
     Moved,
-    /// In the target playlist
+    /// In Collection or the selected playlist, depending on setup
     Filed,
 }
 
@@ -65,6 +65,8 @@ pub type LinkedFiles = HashSet<(u64, u64)>;
 pub struct Library {
     #[serde(skip)]
     pub linked: LinkedFiles,
+    #[serde(skip)]
+    pub collection_only: bool,
     pub target: String,
     pub files: Vec<File>,
 }
@@ -82,24 +84,45 @@ impl Library {
         }
         let db = MasterDb::open().context("opening the Rekordbox library")?;
         db.conn.execute_batch("PRAGMA query_only=ON; BEGIN;")?;
-        let target = if target == TARGET {
-            crate::filing::latest(&db)?.1
+        let playlist = if target == TARGET {
+            crate::config::get()
+                .playlist_prefix
+                .as_deref()
+                .map(|prefix| crate::filing::latest(&db, prefix).map(|(_, node)| node))
+                .transpose()?
         } else {
-            playlists::resolve(&db, target)?
+            Some(playlists::resolve(&db, target)?)
         };
-        ensure!(
-            !target.smart && !target.folder,
-            "choose a regular Rekordbox playlist"
-        );
         let names = playlists::names_by_id(&db)?;
-        let rows = collection(&db.conn, &names, &target.id)?;
+        let target = if let Some(node) = &playlist {
+            ensure!(
+                !node.smart && !node.folder,
+                "choose a regular Rekordbox playlist"
+            );
+            names
+                .get(&node.id)
+                .context("Playlist name missing")?
+                .clone()
+        } else {
+            "Collection".to_owned()
+        };
+        let rows = collection(&db.conn, &names, playlist.as_ref().map(|p| p.id.as_str()))?;
         drop(db);
         let (files, linked) = classify(files, rows)?;
         Ok(Self {
-            target: names[&target.id].clone(),
+            target,
+            collection_only: playlist.is_none(),
             files,
             linked,
         })
+    }
+
+    pub fn views(&self) -> &'static [View] {
+        if self.collection_only {
+            &[View::Unimported, View::Moved, View::Filed]
+        } else {
+            &View::ALL
+        }
     }
 
     pub fn count(&self, view: View) -> usize {
@@ -192,7 +215,7 @@ struct Record {
 fn collection(
     conn: &rusqlite::Connection,
     names: &HashMap<String, String>,
-    target: &str,
+    target: Option<&str>,
 ) -> Result<Vec<Record>> {
     let mut by_id = HashMap::<String, Record>::new();
     let mut stmt = conn.prepare(
@@ -219,6 +242,7 @@ fn collection(
                     .filter(|v| *v > 0)
                     .map(|v| v as u64),
                 membership: Membership {
+                    in_target: target.is_none(),
                     track: Some(Track {
                         id: row.get(0)?,
                         title: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
@@ -233,7 +257,7 @@ fn collection(
         if let Some(pid) = row.get::<_, Option<String>>(3)?
             && let Some(name) = names.get(&pid)
         {
-            rec.membership.in_target |= pid == target;
+            rec.membership.in_target |= Some(pid.as_str()) == target;
             rec.membership.playlists.insert(name.clone());
         }
     }
@@ -482,7 +506,7 @@ mod tests {
         }
         let mut audio = vec![];
         walk(dir, &mut audio)?;
-        let (files, linked) = classify(audio, collection(&db, &names, "target")?)?;
+        let (files, linked) = classify(audio, collection(&db, &names, Some("target"))?)?;
         let get = |name: &str| {
             files
                 .iter()
@@ -532,7 +556,7 @@ mod tests {
         let names = ["target", "other", "gone", "smart"]
             .map(|s| (s.to_owned(), s.to_owned()))
             .into();
-        let records = collection(&db, &names, "target")?;
+        let records = collection(&db, &names, Some("target"))?;
         let mut audio = vec![];
         walk(dir.path(), &mut audio)?;
         let (files, linked) = classify(audio, records)?;
@@ -549,6 +573,30 @@ mod tests {
         assert_eq!(get(3).status, View::Unlisted);
         assert_eq!(get(4).status, View::Unimported);
         assert_eq!(get(5).status, View::Unimported);
+
+        // With no playlist target, a live local track is sufficient. Keep
+        // playlist names available for inspection without requiring membership.
+        let mut audio = vec![];
+        walk(dir.path(), &mut audio)?;
+        let (files, _) = classify(audio, collection(&db, &names, None)?)?;
+        for (n, status) in [
+            (1, View::Filed),
+            (2, View::Filed),
+            (3, View::Filed),
+            (4, View::Unimported),
+            (5, View::Unimported),
+        ] {
+            let file = files
+                .iter()
+                .find(|f| f.path.ends_with(format!("{n}.flac")))
+                .unwrap();
+            assert_eq!(file.status, status);
+            assert_eq!(file.track.is_some(), status == View::Filed);
+            if n == 3 {
+                assert!(file.playlists.is_empty());
+            }
+        }
+
         Ok(())
     }
 }

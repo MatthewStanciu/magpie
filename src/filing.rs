@@ -16,23 +16,13 @@ use std::{
 };
 
 const CAP: usize = 1000;
-fn prefix() -> &'static str {
-    &crate::config::get().playlist_prefix
-}
-
-fn number_in(name: &str, lower_prefix: &str) -> Option<u32> {
+pub fn number_in(name: &str, lower_prefix: &str) -> Option<u32> {
     let lower = name.trim().to_lowercase();
     let digits = lower.strip_prefix(lower_prefix)?;
     if !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok().filter(|n| *n > 0)
-}
-
-pub fn number(name: &str) -> Option<u32> {
-    static LOWER: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| prefix().to_lowercase());
-    number_in(name, &LOWER)
 }
 
 fn series_for(db: &MasterDb, prefix: &str) -> Result<BTreeMap<u32, PlaylistNode>> {
@@ -61,10 +51,6 @@ fn series_for(db: &MasterDb, prefix: &str) -> Result<BTreeMap<u32, PlaylistNode>
     Ok(lists)
 }
 
-fn series(db: &MasterDb) -> Result<BTreeMap<u32, PlaylistNode>> {
-    series_for(db, prefix())
-}
-
 fn next_playlist(path_prefix: &str, list: &PlaylistNode, next: u32) -> Edit {
     let leaf = path_prefix.rsplit('/').next().unwrap_or(path_prefix);
     Edit::Create {
@@ -73,8 +59,10 @@ fn next_playlist(path_prefix: &str, list: &PlaylistNode, next: u32) -> Edit {
     }
 }
 
-pub fn latest(db: &MasterDb) -> Result<(u32, PlaylistNode)> {
-    series(db)?.pop_last().context("No numbered playlist")
+pub fn latest(db: &MasterDb, prefix: &str) -> Result<(u32, PlaylistNode)> {
+    series_for(db, prefix)?
+        .pop_last()
+        .context("No numbered playlist")
 }
 
 pub(crate) fn guard() -> Result<()> {
@@ -102,9 +90,9 @@ fn write_edit(db: &MasterDb, change: Edit) -> Result<()> {
     Ok(())
 }
 
-fn append(db: &MasterDb, ids: Vec<String>, cap: usize) -> Result<()> {
+fn append(db: &MasterDb, prefix: &str, ids: Vec<String>, cap: usize) -> Result<()> {
     let mut seen = HashSet::new();
-    for node in series(db)?.values() {
+    for node in series_for(db, prefix)?.values() {
         seen.extend(playlists::members(db, &node.id)?);
     }
     let pending: Vec<_> = ids
@@ -113,12 +101,15 @@ fn append(db: &MasterDb, ids: Vec<String>, cap: usize) -> Result<()> {
         .collect();
     let mut left = pending.as_slice();
     while !left.is_empty() {
-        let (n, list) = latest(db)?;
+        let (n, list) = latest(db, prefix)?;
         let count:usize=db.conn.query_row("SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID=?1 AND coalesce(rb_local_deleted,0)=0",[&list.id],|r|r.get::<_,u32>(0))? as usize;
         if count >= cap {
             let next = n.checked_add(1).context("playlist number overflow")?;
-            write_edit(db, next_playlist(prefix(), &list, next))?;
-            ensure!(latest(db)?.0 == next, "Could not verify new playlist");
+            write_edit(db, next_playlist(prefix, &list, next))?;
+            ensure!(
+                latest(db, prefix)?.0 == next,
+                "Could not verify new playlist"
+            );
             continue;
         }
         let (batch, rest) = left.split_at((cap - count).min(left.len()));
@@ -163,8 +154,11 @@ pub fn apply(
     }
     guard()?;
     let mut db = MasterDb::open()?;
-    latest(&db)?;
-    edit::check_schema(&db)?;
+    let playlist = crate::config::get().playlist_prefix.as_deref();
+    if let Some(prefix) = playlist {
+        latest(&db, prefix)?;
+        edit::check_schema(&db)?;
+    }
     let mut failures = vec![];
     let mut ids = vec![];
     let mut backup = None;
@@ -235,7 +229,9 @@ pub fn apply(
             Err(e) => failures.push((path.clone(), format!("{e:#}"))),
         }
     }
-    append(&db, ids, CAP)?;
+    if let Some(prefix) = playlist {
+        append(&db, prefix, ids, CAP)?;
+    }
     Ok(failures)
 }
 
@@ -244,15 +240,18 @@ mod tests {
     use super::*;
     #[test]
     fn precise_names() {
-        let prefix = prefix();
-        assert_eq!(number(&format!("{prefix}12")), Some(12));
-        assert_eq!(number(&format!("{}12", prefix.to_uppercase())), Some(12));
+        let prefix = "all ";
+        assert_eq!(number_in(&format!("{prefix}12"), prefix), Some(12));
+        assert_eq!(
+            number_in(&format!("{}12", prefix.to_uppercase()), prefix),
+            Some(12)
+        );
         for s in [
             format!("{prefix}2 extras"),
             format!("folder/{prefix}1"),
             format!("{prefix}0"),
         ] {
-            assert!(number(&s).is_none());
+            assert!(number_in(&s, prefix).is_none());
         }
     }
     #[test]
@@ -292,11 +291,13 @@ mod tests {
         let folder = db::rekordbox_app_dir()?.canonicalize()?;
         ensure!(folder.starts_with(&home), "expected a disposable database");
         let db = MasterDb::open()?;
-        let (n, p) = latest(&db)?;
+        let prefix =
+            std::env::var("MAGPIE_TEST_PLAYLIST_PREFIX").unwrap_or_else(|_| "all ".to_owned());
+        let (n, p) = latest(&db, &prefix)?;
         let current = playlists::members(&db, &p.id)?;
         let count:usize=db.conn.query_row("SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID=?1 AND coalesce(rb_local_deleted,0)=0",[&p.id],|r|r.get::<_,u32>(0))? as usize;
         let mut taken = HashSet::new();
-        for p in series(&db)?.values() {
+        for p in series_for(&db, &prefix)?.values() {
             taken.extend(playlists::members(&db, &p.id)?);
         }
         ensure!(count < CAP, "expected space in the test playlist");
@@ -313,20 +314,20 @@ mod tests {
             candidates.len() == CAP - count + 2,
             "not enough fixture tracks"
         );
-        let before = series(&db)?;
+        let before = series_for(&db, &prefix)?;
         let target = before.values().find(|x| x.id != p.id).unwrap();
         let old = playlists::members(&db, &target.id)?[0].clone();
         let mut ids = vec![old, current[0].clone()];
         ids.extend(candidates.clone());
-        append(&db, ids.clone(), CAP)?;
-        append(&db, ids, CAP)?;
-        assert_eq!(latest(&db)?.0, n + 1);
+        append(&db, &prefix, ids.clone(), CAP)?;
+        append(&db, &prefix, ids, CAP)?;
+        assert_eq!(latest(&db, &prefix)?.0, n + 1);
         assert_eq!(
             playlists::members(&db, &p.id)?.len(),
             current.len() + CAP - count
         );
         assert_eq!(
-            playlists::members(&db, &latest(&db)?.1.id)?,
+            playlists::members(&db, &latest(&db, &prefix)?.1.id)?,
             candidates[CAP - count..]
         );
         Ok(())

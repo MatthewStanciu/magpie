@@ -106,7 +106,7 @@ enum Action {
         /// Start on this group
         #[arg(long, value_enum, default_value = "unimported")]
         view: library::View,
-        /// Playlist ID, name, or path (defaults to the newest numbered all playlist)
+        /// Check a playlist ID, name or path instead of the configured destination
         #[arg(long,default_value = library::TARGET)]
         playlist: String,
         /// Print this group instead of opening the terminal interface
@@ -246,13 +246,17 @@ fn main() -> Result<()> {
     }) = args.action
     {
         let library = library::Library::scan(&home, playlist)?;
+        ensure!(
+            json || library.views().contains(&view),
+            "Use --playlist NAME to check playlist membership"
+        );
         if json {
             serde_json::to_writer(io::stdout().lock(), &library)?;
         } else if list || !interactive {
             use std::io::Write;
             let mut out = io::stdout().lock();
             eprintln!("{} files · {}", library.files.len(), library.target);
-            for v in library::View::ALL {
+            for &v in library.views() {
                 eprint!("{} {}  ", library.count(v), v.name());
             }
             eprintln!();

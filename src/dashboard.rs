@@ -91,11 +91,15 @@ fn info(row: &Row) -> Vec<Line<'static>> {
         } else if f.file.moved {
             "Old path missing · relocate in Rekordbox first".into()
         } else if f.file.filed {
-            "Already in a numbered all playlist".into()
+            if crate::config::get().playlist_prefix.is_some() {
+                "In Collection and a playlist in your series".into()
+            } else {
+                "In Rekordbox Collection".into()
+            }
         } else if f.automatic() {
             "Queued for automatic filing when live and Rekordbox is closed".into()
         } else if f.file.track.is_some() {
-            "In Collection · missing from numbered all playlists".into()
+            "In Collection · missing from your playlist series".into()
         } else {
             "Local file · not in Collection".into()
         };

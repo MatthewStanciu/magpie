@@ -23,12 +23,13 @@ fn row_name(path: &Path, width: usize) -> String {
     name
 }
 
-fn description(v: View) -> &'static str {
+fn description(v: View, collection_only: bool) -> &'static str {
     match v {
         View::Unimported => "No matching file in Collection",
         View::Unlisted => "In Collection, no regular playlist",
         View::Elsewhere => "In other playlists only",
         View::Moved => "Possible moves · verify before relocating",
+        View::Filed if collection_only => "In Rekordbox Collection",
         View::Filed => "In the target playlist",
     }
 }
@@ -84,7 +85,7 @@ pub fn with_tick(
             ])
             .margin(1)
             .areas(f.area());
-            let tabs = View::ALL.map(|v| {
+            let tabs = lib.views().iter().map(|&v| {
                 let text = format!(" {} {} ", v.name(), lib.count(v));
                 if v == view {
                     text.black().on_light_cyan().bold()
@@ -104,12 +105,12 @@ pub fn with_tick(
                 )
                 .light_yellow()
             } else {
-                description(view).gray()
+                description(view, lib.collection_only).gray()
             };
             f.render_widget(
                 Paragraph::new(vec![
                     Line::from(vec!["MAGPIE / LIBRARY".light_cyan().bold(), title.into()]),
-                    Line::from(tabs.to_vec()),
+                    Line::from(tabs.collect::<Vec<_>>()),
                     Line::from(sub),
                 ]),
                 header,
@@ -208,7 +209,7 @@ pub fn with_tick(
             Key::Char('g') | Key::Home => state.select_first(),
             Key::Char('G') | Key::End => state.select_last(),
             Key::Tab | Key::Right | Key::BackTab | Key::Left => {
-                let tabs = View::ALL;
+                let tabs = lib.views();
                 let idx = tabs.iter().position(|v| *v == view).unwrap();
                 let step = if matches!(key.code, Key::Left | Key::BackTab) {
                     tabs.len() - 1
