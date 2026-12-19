@@ -149,11 +149,41 @@ pub fn decide(db: &Inbox, file: &Entry, decision: &str) -> Result<()> {
     Ok(())
 }
 
+// Older databases used the default paths. Only a newly selected root
+// needs an initial review pass. Leave the other folder's automation alone.
+fn previous_folders(db: &Inbox, home: &Path) -> Result<[PathBuf; 3]> {
+    if let Some(data) = setting(db, "watch_folders")? {
+        return Ok(serde_json::from_str(&data)?);
+    }
+    Ok(crate::config::Settings::default().folders(home))
+}
+
+fn newly_watched(path: &Path, previous: &[PathBuf; 3], current: &[PathBuf; 3]) -> bool {
+    (0..2).any(|i| current[i] != previous[i] && path.starts_with(&current[i]))
+}
+
+fn record_folders(db: &Inbox, previous: &[PathBuf; 3], current: &[PathBuf; 3]) -> Result<()> {
+    db.0.execute(
+        "INSERT INTO settings VALUES('baseline',unixepoch())
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE ?1",
+        [previous[2] != current[2]],
+    )?;
+    if previous != current || setting(db, "watch_folders")?.is_none() {
+        db.0.execute(
+            "INSERT OR REPLACE INTO settings VALUES('watch_folders',?1)",
+            [serde_json::to_string(current)?],
+        )?;
+    }
+    Ok(())
+}
+
 // Keep the initial import backlog separate even when files are retagged.
 // All album siblings enter the same inventory, even without a discovery.
 pub fn scan(db: &mut Inbox, home: &Path) -> Result<LinkedFiles> {
     let lib = Library::scan(home, TARGET)?;
     let first = setting(db, "baseline")?.is_none();
+    let previous_folders = previous_folders(db, home)?;
+    let folders = crate::config::get().folders(home);
     let mut known: HashMap<_, _> = inventory(db)?
         .into_iter()
         .map(|v| (v.file.path.clone(), v))
@@ -202,7 +232,7 @@ pub fn scan(db: &mut Inbox, home: &Path) -> Result<LinkedFiles> {
             }
         } else if moved {
             "moved"
-        } else if first {
+        } else if first || newly_watched(&item.path, &previous_folders, &folders) {
             "review"
         } else if let Some(old) = &previous {
             if old.file.filed
@@ -245,10 +275,7 @@ pub fn scan(db: &mut Inbox, home: &Path) -> Result<LinkedFiles> {
             error=CASE WHEN stamp=excluded.stamp AND excluded.decision NOT IN ('filed','complete') THEN error END",
             params![path,sig,info,decision])?;
     }
-    tx.execute(
-        "INSERT OR IGNORE INTO settings VALUES('baseline',unixepoch())",
-        [],
-    )?;
+    record_folders(db, &previous_folders, &folders)?;
     crate::queue::remember(db)?;
     tx.commit()?;
     Ok(lib.linked)
@@ -418,5 +445,26 @@ fn copied_library_album() -> Result<()> {
     );
     watcher.run(&mut db, &home, true)?;
     assert_eq!(inventory(&db)?.iter().filter(|e| e.automatic()).count(), 0);
+    Ok(())
+}
+
+#[test]
+fn changing_watched_folders_only_resets_the_affected_baseline() -> Result<()> {
+    let db = Inbox::init(rusqlite::Connection::open_in_memory()?)?;
+    let home = Path::new("/sample");
+    db.0.execute("INSERT INTO settings VALUES('baseline','42')", [])?;
+    let old = previous_folders(&db, home)?;
+    let mut new = old.clone();
+    new[1] = home.join("Records");
+    assert!(newly_watched(&new[1].join("01.wav"), &old, &new));
+    assert!(!newly_watched(&new[0].join("02.wav"), &old, &new));
+    record_folders(&db, &old, &new)?;
+    assert_eq!(setting(&db, "baseline")?.as_deref(), Some("42"));
+    let prior = previous_folders(&db, home)?;
+    assert!(!newly_watched(&new[1].join("03.wav"), &prior, &new));
+    new[2] = home.join("Incoming");
+    record_folders(&db, &prior, &new)?;
+    assert_ne!(setting(&db, "baseline")?.as_deref(), Some("42"));
+    assert_eq!(previous_folders(&db, home)?, new);
     Ok(())
 }

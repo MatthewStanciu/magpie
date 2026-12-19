@@ -219,10 +219,10 @@ pub struct Run {
 impl Run {
     pub fn open(home: &Path, review: &Path, s: &Selection, album: Album) -> Result<Self> {
         album.validate(&s.target)?;
-        let root = home.join("Documents/albums");
+        let root = home.join(&crate::config::get().albums);
         ensure!(
             fs::symlink_metadata(&root)?.is_dir(),
-            "Check Documents/albums"
+            "Check your albums folder"
         );
         let dest = root.join(&album.folder);
         ensure!(

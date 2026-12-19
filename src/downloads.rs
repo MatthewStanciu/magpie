@@ -105,16 +105,16 @@ fn move_download(db: &Inbox, home: &Path, linked: &LinkedFiles, tracks: &[Downlo
     let (from, root) = if album {
         (
             first.parent().context("No album folder")?,
-            home.join("Documents/albums"),
+            home.join(&crate::config::get().albums),
         )
     } else {
-        (first.as_path(), home.join("Documents/dj"))
+        (first.as_path(), home.join(&crate::config::get().singles))
     };
     ensure!(fs::symlink_metadata(&root)?.is_dir(), "Invalid destination");
     let to = root.join(from.file_name().context("No filename")?);
     let tx = db.writer()?;
     let folder = first.parent().context("No download directory")?;
-    if folder != home.join("Downloads") {
+    if folder != home.join(&crate::config::get().downloads) {
         check_album(folder, tracks)?;
     } else {
         ensure!(!album, "Expected an album subfolder");
@@ -150,7 +150,7 @@ impl Downloads {
         let Some(start) = catalog::setting(db, "baseline")? else {
             return Ok(0);
         };
-        let dir = home.join("Downloads");
+        let dir = home.join(&crate::config::get().downloads);
         if !dir.try_exists()? {
             return Ok(0);
         }

@@ -8,24 +8,29 @@ use std::{
     fs::{self, File},
     io::{self, IsTerminal, Write},
     os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread::sleep,
     time::Duration,
 };
 
 pub fn host() -> Result<&'static str> {
-    let host = option_env!("MAGPIE_SSH_HOST")
-        .context("Set MAGPIE_SSH_HOST in .cargo/config.toml and rebuild to use sky")?;
-    ensure!(
-        !host.is_empty()
-            && !host.starts_with('-')
-            && host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)),
-        "Use an SSH host alias or hostname for MAGPIE_SSH_HOST"
-    );
-    Ok(host)
+    crate::config::get()
+        .ssh_host
+        .as_deref()
+        .context("Run magpie setup to configure the SSH host for sharing")
+}
+
+const ALIASES: [&str; 2] = ["dj", "albums"];
+type Roots = [PathBuf; 2];
+
+fn resolve<'a>(roots: &'a Roots, name: &'a str) -> Result<(&'a Path, &'a str)> {
+    let (alias, relative) = name.split_once('/').context("Missing folder alias")?;
+    let i = ALIASES
+        .iter()
+        .position(|&v| v == alias)
+        .context("Invalid folder alias")?;
+    Ok((&roots[i], relative))
 }
 
 const SSH: &str = "/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=25 -o ServerAliveCountMax=3";
@@ -48,29 +53,32 @@ fn stamp(p: &Path) -> Result<Stamp> {
     Ok((m.len(), m.mtime()))
 }
 
-fn local(root: &Path) -> Result<Vec<Track>> {
+fn local(roots: &Roots) -> Result<Vec<Track>> {
     let mut tracks = vec![];
-    for p in library::music_paths(root)? {
-        let name = p
-            .strip_prefix(root)?
-            .to_str()
-            .context("Non-UTF8 audio path")?;
-        ensure!(
-            !name.contains('\\') && !name.chars().any(char::is_control),
-            "Unsupported Soulseek path: {:?}",
-            name
-        );
-        for component in name.split('/') {
+    for (alias, root) in ALIASES.iter().zip(roots) {
+        for p in library::music_paths(root)? {
+            let relative = p
+                .strip_prefix(root)?
+                .to_str()
+                .context("Non-UTF8 audio path")?;
+            let name = format!("{alias}/{relative}");
             ensure!(
-                component.len() <= 255,
-                "Filename too long for sky: {:?}",
+                !name.contains('\\') && !name.chars().any(char::is_control),
+                "Unsupported Soulseek path: {:?}",
                 name
             );
+            for component in name.split('/') {
+                ensure!(
+                    component.len() <= 255,
+                    "Filename too long for sky: {:?}",
+                    name
+                );
+            }
+            tracks.push(Track {
+                name,
+                stamp: stamp(&p)?,
+            });
         }
-        tracks.push(Track {
-            name: name.into(),
-            stamp: stamp(&p)?,
-        });
     }
     // Start both shares early, even on a very long first upload.
     tracks.sort_by(|a, b| a.name.cmp(&b.name));
@@ -145,13 +153,22 @@ fn disk() -> Result<Disk> {
     inventory(std::str::from_utf8(&remote("inventory", &[])?)?)
 }
 
-fn send_batch(root: &Path, tracks: &[Track], retry: bool) -> Result<()> {
+fn alias_directory(roots: &Roots) -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    for (alias, folder) in ALIASES.iter().zip(roots) {
+        std::os::unix::fs::symlink(folder, dir.path().join(alias))?;
+    }
+    Ok(dir)
+}
+
+fn send_batch(roots: &Roots, tracks: &[Track], retry: bool) -> Result<()> {
     let mut names = Vec::new();
     let mut hashes = String::new();
     for track in tracks {
-        let p = root.join(&track.name);
+        let (folder, relative) = resolve(roots, &track.name)?;
+        let p = folder.join(relative);
         ensure!(
-            stamp(&p)? == track.stamp && p.canonicalize()?.starts_with(root),
+            stamp(&p)? == track.stamp && p.canonicalize()? == p,
             "Audio changed during sync: {}",
             track.name
         );
@@ -161,8 +178,11 @@ fn send_batch(root: &Path, tracks: &[Track], retry: bool) -> Result<()> {
         names.extend_from_slice(track.name.as_bytes());
         names.push(0);
     }
+    // Keep the server's two fixed folder names even when local paths are
+    // unrelated. Only explicit --files-from entries cross the connection.
+    let aliases = alias_directory(roots)?;
     let mut transfer = Command::new("/usr/bin/rsync");
-    transfer.current_dir(root).args([
+    transfer.current_dir(aliases.path()).args([
         "-t",
         "--from0",
         "--files-from=-",
@@ -181,7 +201,7 @@ fn send_batch(root: &Path, tracks: &[Track], retry: bool) -> Result<()> {
     execute(&mut transfer, &names)?;
     for t in tracks {
         ensure!(
-            stamp(&root.join(&t.name))? == t.stamp,
+            stamp(&aliases.path().join(&t.name))? == t.stamp,
             "File changed during upload: {}",
             t.name
         );
@@ -230,7 +250,8 @@ fn retry<T>(mut f: impl FnMut(bool) -> Result<T>) -> Result<T> {
 }
 
 pub fn run(home: &Path, dry_run: bool, status: bool) -> Result<()> {
-    let root = home.join("Documents");
+    host()?;
+    let roots = crate::config::get().roots(home);
     let dir = home.join("Library/Application Support/Magpie/sky");
     let _lock = if dry_run || status {
         if let Ok(lock) = File::open(dir.join("share.lock"))
@@ -258,7 +279,7 @@ pub fn run(home: &Path, dry_run: bool, status: bool) -> Result<()> {
     if status {
         return Ok(());
     }
-    let tracks = local(&root)?;
+    let tracks = local(&roots)?;
     let total = tracks.len();
     let pending: Vec<_> = tracks
         .into_iter()
@@ -305,7 +326,7 @@ pub fn run(home: &Path, dry_run: bool, status: bool) -> Result<()> {
             n,
             bytes as f64 / 1e6
         );
-        retry(|again| send_batch(&root, batch, again))?;
+        retry(|again| send_batch(&roots, batch, again))?;
         println!(
             "{} · {}/{} verified",
             chrono::Local::now(),
@@ -344,7 +365,7 @@ fn eligible(name: &str) -> bool {
             .split('/')
             .all(|s| !s.is_empty() && !s.starts_with('.'))
 }
-fn obsolete(root: &Path, d: &Disk, tracks: &[Track]) -> Result<Vec<String>> {
+fn obsolete(roots: &Roots, d: &Disk, tracks: &[Track]) -> Result<Vec<String>> {
     for prefix in ["dj/", "albums/"] {
         ensure!(
             tracks.iter().any(|t| t.name.starts_with(prefix)),
@@ -359,10 +380,11 @@ fn obsolete(root: &Path, d: &Disk, tracks: &[Track]) -> Result<Vec<String>> {
         }
         // Exclude case/Unicode aliases, unreadable locations, links and local
         // iCloud placeholders even when the audio walker did not list them.
-        let path = root.join(name);
+        let (root, relative) = resolve(roots, name)?;
+        let path = root.join(relative);
         let mut dir = root.to_owned();
         let mut skip = false;
-        for part in name.split('/') {
+        for part in relative.split('/') {
             if dir.join(format!(".{part}.icloud")).try_exists()? {
                 skip = true;
                 break;
@@ -408,7 +430,8 @@ fn prompt(s: &str) -> Result<String> {
     Ok(answer.trim().to_owned())
 }
 pub fn reconcile(home: &Path, apply: bool) -> Result<()> {
-    let root = home.join("Documents");
+    host()?;
+    let roots = crate::config::get().roots(home);
     let _lock = if apply {
         ensure!(
             io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -422,9 +445,9 @@ pub fn reconcile(home: &Path, apply: bool) -> Result<()> {
     } else {
         None
     };
-    let tracks = local(&root)?;
+    let tracks = local(&roots)?;
     let d = disk()?;
-    let names = obsolete(&root, &d, &tracks)?;
+    let names = obsolete(&roots, &d, &tracks)?;
     let pending: Vec<_> = tracks
         .iter()
         .filter(|t| d.tracks.get(&t.name) != Some(&t.stamp))
@@ -482,7 +505,7 @@ pub fn reconcile(home: &Path, apply: bool) -> Result<()> {
         return Ok(());
     }
     let check = disk()?;
-    let candidates = obsolete(&root, &check, &local(&root)?)?;
+    let candidates = obsolete(&roots, &check, &local(&roots)?)?;
     let mut body = String::new();
     for i in &ids {
         let name = &names[*i];
@@ -537,7 +560,14 @@ mod tests {
             fs::write(p.join(f), b"sample")?;
         }
         std::os::unix::fs::symlink(p.join("dj/.private"), p.join("dj/link"))?;
-        let files = local(p)?;
+        let roots = [p.join("Loose files"), p.join("LPs")];
+        fs::rename(p.join("dj"), &roots[0])?;
+        fs::rename(p.join("albums"), &roots[1])?;
+        let files = local(&roots)?;
+        let aliases = alias_directory(&roots)?;
+        for file in &files {
+            assert_eq!(stamp(&aliases.path().join(&file.name))?, file.stamp);
+        }
         assert_eq!(
             files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             [
@@ -567,6 +597,7 @@ mod tests {
         }
         std::os::unix::fs::symlink(root.join("dj/one.wav"), root.join("dj/link.mp3"))?;
         fs::write(root.join("dj/.cloud.wav.icloud"), b"x")?;
+        let roots = [root.join("dj"), root.join("albums")];
         let d = inventory(
             "5\n1\t2.0\tdj/one.wav\0\
             1\t2.0\tdj/old name.mp3\0\
@@ -579,10 +610,10 @@ mod tests {
             1\t2.0\toutside/a.wav\0",
         )?;
         assert_eq!(
-            obsolete(root, &d, &local(root)?)?,
+            obsolete(&roots, &d, &local(&roots)?)?,
             ["albums/sub/audio.FLAC", "dj/old name.mp3"]
         );
-        assert!(obsolete(root, &d, &[]).is_err());
+        assert!(obsolete(&roots, &d, &[]).is_err());
         assert_eq!(selection("1, 2-4, 3", 5)?, [0, 1, 2, 3]);
         for s in ["0", "1-7", "4-2", "-1", "1,", "yes"] {
             assert!(selection(s, 5).is_err())

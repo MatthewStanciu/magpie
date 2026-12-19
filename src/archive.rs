@@ -34,6 +34,10 @@ impl Archives {
         )? {
             return Ok(0);
         }
+        let baseline = catalog::setting(db, "baseline")?
+            .map(|v| v.parse::<i64>())
+            .transpose()?
+            .unwrap_or(0);
         let prices = batch::prices(db)?;
         let mut wanted = vec![];
         for e in batch::entries(db)?.into_iter().filter(|e| e.page()) {
@@ -60,7 +64,7 @@ impl Archives {
                 db.0.query_row("SELECT updated FROM batch WHERE id=?1", [e.id()], |r| {
                     r.get(0)
                 })?;
-            wanted.push((e.id(), since, r, url));
+            wanted.push((e.id(), since.max(baseline), r, url));
         }
         if wanted.is_empty() {
             return Ok(0);
@@ -108,10 +112,10 @@ impl Archives {
                 continue;
             }
             let result = (|| -> Result<()> {
-                let root = home.join("Documents/albums");
+                let root = home.join(&crate::config::get().albums);
                 ensure!(
                     fs::symlink_metadata(&root)?.is_dir(),
-                    "Check Documents/albums"
+                    "Check your albums folder"
                 );
                 let dest = root.join(path.file_stem().context("Invalid album name")?);
                 ensure!(!dest.try_exists()?, "Album folder already exists");
@@ -321,8 +325,8 @@ fn cleanup_with(
     if pending.is_empty() {
         return Ok(0);
     }
-    let downloads = home.join("Downloads");
-    let albums = home.join("Documents/albums");
+    let downloads = home.join(&crate::config::get().downloads);
+    let albums = home.join(&crate::config::get().albums);
     ensure!(
         fs::symlink_metadata(&downloads)?.is_dir() && fs::symlink_metadata(&albums)?.is_dir(),
         "Check Downloads and albums before ZIP cleanup"
@@ -333,12 +337,14 @@ fn cleanup_with(
         WHERE path=?1 AND stamp=?2 AND active=1 AND json_extract(info,'$.filed')=1)",
     )?;
     for (source, expected, dest, raw) in pending {
+        // Leave work belonging to an earlier folder configuration untouched.
+        if source.parent() != Some(downloads.as_path()) || dest.parent() != Some(albums.as_path()) {
+            continue;
+        }
         ensure!(
-            source.parent() == Some(downloads.as_path())
-                && source
-                    .extension()
-                    .is_some_and(|v| v.eq_ignore_ascii_case("zip"))
-                && dest.parent() == Some(albums.as_path())
+            source
+                .extension()
+                .is_some_and(|v| v.eq_ignore_ascii_case("zip"))
                 && dest.file_name() == source.file_stem(),
             "Unexpected ZIP cleanup path"
         );

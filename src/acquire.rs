@@ -661,10 +661,10 @@ fn audio_file(stage: &Path) -> Result<PathBuf> {
 fn publish(db: &Inbox, home: &Path, r: &Request, s: &Selection, stage: &Path) -> Result<PathBuf> {
     let p = audio_file(stage)?;
     verify(&p, s)?;
-    let folder = home.join("Documents/dj");
+    let folder = home.join(&crate::config::get().singles);
     ensure!(
         fs::symlink_metadata(&folder)?.is_dir(),
-        "Check Documents/dj"
+        "Check your singles folder"
     );
     let dest = folder.join(p.file_name().context("Missing name")?);
     let mut file = tempfile::NamedTempFile::new_in(folder)?;

@@ -1,6 +1,6 @@
 [package]
 name = "magpie"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 publish = false
 description = "On-demand DJ inbox for public SoundCloud likes and shared links"
@@ -19,6 +19,7 @@ sha2 = "0.10"
 regex = "1"
 url = "2"
 
+toml = "0.9"
 tempfile = "3"
 zip = { version = "6", default-features = false, features = ["deflate"] }
 rustix = { version = "1", features = ["fs", "process"] }

@@ -320,7 +320,7 @@ pub fn review_album(
             let instruction = match action {
                 AlbumAction::Preview => "Preview · downloads disabled",
                 AlbumAction::Select => "Enter select entire folder for bulk review",
-                AlbumAction::Fetch => "y fetch entire folder to Documents/albums and auto-import",
+                AlbumAction::Fetch => "y fetch entire folder to your albums folder and auto-import",
             };
             f.render_widget(
                 Paragraph::new(vec![
@@ -476,7 +476,7 @@ pub fn show(
             let hint=if confirming && current.and_then(|c| c.fetch.as_ref()).is_some_and(|s| !s.backups.is_empty()) {
                 "Fetch and auto-import? Failed peers retry in the same format.\ny confirm   Esc cancel"
             }else if confirming{
-                "Fetch this exact recording to Documents/dj and queue auto-import?\ny confirm   Esc cancel"
+                "Fetch this exact recording to your singles folder and queue auto-import?\ny confirm   Esc cancel"
             }else if r.is_none(){
                 "Enter open page   c remove   j/k move   Esc back"
             }else if current.is_some_and(Choice::soulseek) {

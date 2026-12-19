@@ -4,18 +4,29 @@ A terminal app for DJs on macOS. Magpie brings SoundCloud likes and links from A
 
 **Start in preview mode.** Live mode can move audio out of Downloads, edit the Rekordbox database and prune old Rekord Ripper backups. Back up your library before your first live session.
 
-## Set up
+## First launch
 
-1. Install stable Rust and Cargo, `yt-dlp`, `curl`, FFmpeg (including `ffprobe`) and the `rekord-ripper` CLI. The Rust integration targets Rekord Ripper 2.1.0.
-2. Create `~/Documents/dj` for singles and `~/Documents/albums` for releases. In Rekordbox, create a regular top-level playlist named `all 1` or use your existing numbered series.
-3. From the checkout, copy `.cargo/config.example.toml` to `.cargo/config.toml`. Uncomment `MAGPIE_SOUNDCLOUD` and enter your public profile slug to sync likes. Leave it unset to use links only. For a custom playlist series, set `MAGPIE_PLAYLIST_PREFIX` to everything before the number, including the final space. The default is `"all "`.
-4. Build from the project directory. Cargo embeds these non-secret settings at compile time, so rebuild after changing them. Keep the checkout in place if you use the optional Bandcamp extension.
+Install stable Rust and Cargo, `yt-dlp`, `curl`, FFmpeg (including `ffprobe`) and the `rekord-ripper` CLI. In Rekordbox, create a regular playlist named `all 1` or choose an existing numbered series. Close Rekordbox. From the project directory, run
 
 ```sh
 cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
-magpie --preview
+magpie
 ```
+
+Magpie walks you through setup on the first interactive launch and opens the dashboard in **preview**. Press **Enter** to keep a suggestion. Use **-** to turn off an optional service. At the summary, **edit** revisits your answers and **n** cancels. You can also type `:q` at any prompt.
+
+| Setting | What to enter |
+| --- | --- |
+| SoundCloud | A public profile URL or handle. Leave it off to use only shared links. |
+| Singles and albums | Two separate folders. The defaults are `~/Documents/dj` and `~/Documents/albums`. |
+| Browser downloads | Where your browser saves music, normally `~/Downloads`. Keep all three folders separate and on the same volume as your home directory for automatic moves. |
+| Rekordbox | An example playlist such as `Club picks 3` or `DJ/Club picks 3`. Review the folder in the summary. Magpie finds the highest number and creates the next playlist in the same folder when it reaches 1,000 tracks. |
+| SSH host | Optional. Leave it off unless you have set up the remote sharing helper described below. |
+
+Magpie creates missing folders after you confirm. Changing paths leaves your existing files in place. The first scan of a new music folder puts existing unfiled tracks in **Downloaded** for review. A new browser folder starts watching from its first scan. In this guide, Downloads means your chosen browser folder.
+
+Run `magpie setup` to change settings or `magpie setup --show` to inspect them. Setup alone exits without starting a session. Settings live in `~/Library/Application Support/Magpie/settings.json` and take effect on the next launch. Existing users building from a checkout under their home directory can confirm their old `.cargo/config.toml` values during setup. No rebuild is needed when settings change. Keep the checkout in place if you use the optional Bandcamp extension.
 
 ## Start here
 
@@ -87,7 +98,7 @@ The bulk view and confirmation screen show a **Bandcamp total in USD** for the r
 3. Wait for prices. Magpie prefers the containing album when Bandcamp lists one. **a** switches between the album and its track. For an album link, a single is available when Magpie can identify its track. **$** edits the amount in the displayed currency. Name-your-price items default to approximately US$1 using the ECB reference feed when available. Unknown amounts and free-only releases require manual attention. Albums include the whole release even when you skip a separate request for one of their tracks.
 4. Press **b** for Bandcamp only, or **B** for every checked source. Review the exact list and press **y**. **Esc** cancels. Repeat URLs and known tracks covered by an album are counted once. Press **d** to watch the downloads.
 5. When you approve a batch containing Bandcamp releases, Magpie opens **Magpie Cart** in Arc. If there are no new Bandcamp picks, **b** reopens the current approvals. You can also use **Extensions → Magpie Cart** in Arc. Use **Refresh from Magpie** if an existing tab shows an older list. Uncheck any releases you want to omit and click **Add checked releases to cart**. Keep the tab open until you see the verified count. Magpie checks the selected release links on a fresh Bandcamp page, retries missing releases once and checks the entire selection again. It names any remaining misses and stops if it cannot read the cart or confirm a price. Review the cart on Bandcamp and handle checkout yourself. Changes in Magpie do not remove items already in the website cart. Free downloads, login prompts, artist gates and checkout stay in the browser. **n** opens approved pages one at a time and **o** opens the selected page.
-6. Download purchases in FLAC to Downloads. Leave Magpie running. It watches for stable downloads and checks approved Bandcamp album ZIPs named like `Artist - Release.zip`. It requires matching album and artist tags and the expected track count before moving staged audio into a new folder in Documents/albums. Magpie saves covers, PDFs and text files alongside the album. After a live scan confirms every track is in a numbered All playlist and the extracted files are intact, it moves the original ZIP to macOS Trash. A changed ZIP, missing track or extra, or unsupported file inside keeps the ZIP in Downloads. Pending checks survive a restart. Preview never moves ZIPs, and archives imported before version 0.8.2 stay untouched. Check **Downloaded** and **Filed**. Unpack ambiguous releases manually and use **m** for missed matches.
+6. Download purchases in FLAC to Downloads. Leave Magpie running. It watches for stable downloads and checks approved Bandcamp album ZIPs named like `Artist - Release.zip`. It requires matching album and artist tags and the expected track count before moving staged audio into a new folder in your albums folder. Magpie saves covers, PDFs and text files alongside the album. After a live scan confirms every track is in a numbered All playlist and the extracted files are intact, it moves the original ZIP to macOS Trash. A changed ZIP, missing track or extra, or unsupported file inside keeps the ZIP in Downloads. Pending checks survive a restart. Preview never moves ZIPs, and archives imported before version 0.8.2 stay untouched. Check **Downloaded** and **Filed**. Unpack ambiguous releases manually and use **m** for missed matches.
 
 The Arc helper is an unpacked Chromium extension from [ops/magpie-cart](ops/magpie-cart). It needs access to Bandcamp pages. If reinstalling, load this directory from Manage Extensions → Developer mode → Load unpacked. Keep the folder in place. Magpie writes only approved release details, URLs and prices to the extension’s private, ignored `batch.json` file. A live inventory scan removes resolved releases from the extension list. Open review tabs check for removals every five seconds while visible, preserving your other checkboxes. Pasted lists stay manual. The extension does not read Downloads or change the website cart during a refresh. No server is required. Run `magpie cart --export` to refresh that file from outstanding approvals or **c** in the batch view to copy a list for manual paste. `magpie cart` refreshes public prices and lists candidates without approving them.
 
@@ -130,7 +141,7 @@ Press **Enter** on a Wanted item. Move with **j/k** or the arrow keys. Use **g/G
 
 In **B**, press **a** on a Soulseek pick or inside its source list, then **Enter** to include the folder in your bulk review. Press **a** on the album row to return to the original track. The plan counts an album and its matching singles from the same peer folder once. Confirm the plan as usual.
 
-Magpie downloads one audio file at a time from the chosen peer. It skips artwork and other supported sidecars. A folder must contain at least two tracks in one supported format. Locked files, mixed formats, duplicate positions, conflicting album titles, multi-disc tags and mismatched track counts require review. Untagged releases rely on your tracklist check. **B** then **d** shows progress. After a failure, **r** and **y** retry the same folder, reusing verified tracks. Magpie keeps partial albums outside the library in its review directory. Only a complete folder moves into `Documents/albums`, where the watcher can file all tracks. It prefers album artist and title tags for the folder name, falls back to the peer folder name and never overwrites a release.
+Magpie downloads one audio file at a time from the chosen peer. It skips artwork and other supported sidecars. A folder must contain at least two tracks in one supported format. Locked files, mixed formats, duplicate positions, conflicting album titles, multi-disc tags and mismatched track counts require review. Untagged releases rely on your tracklist check. **B** then **d** shows progress. After a failure, **r** and **y** retry the same folder, reusing verified tracks. Magpie keeps partial albums outside the library in its review directory. Only a complete folder moves into your albums folder, where the watcher can file all tracks. It prefers album artist and title tags for the folder name, falls back to the peer folder name and never overwrites a release.
 
 **Soulseek single-track retries.** Both the individual and batch screens show the number of backup peers before confirmation. Magpie tries your chosen peer first. If slskd reports a failed transfer or an unavailable peer, Magpie tries up to three other users from the approved search results, one at a time. Backups must match the selected offer's title, artist evidence, format and duration within two seconds. Check any **≠ length** warning before approving. The selected version can differ from the original discovery.
 
@@ -138,7 +149,7 @@ Magpie downloads one audio file at a time from the chosen peer. It skips artwork
 
 For transfers already downloading with an approved backup, Magpie checks for a stall after three minutes without progress, comparing exact byte counts five seconds apart. A restart preserves the last attempted peer and remaining approved alternatives. The attempts share a 30-minute limit per track per session. If a remote stop cannot be confirmed, check slskd. Manual cancellation, local errors and failed audio checks stop retries. If all matching peers fail, refresh offers from Wanted with **r** and review the new results.
 
-**Live fetch.** For a Soulseek or SoundCloud recording you have permission to download, press **Enter**, verify the selected offer and press **y** to fetch it. Any other key cancels the prompt. Preview disables fetches. Magpie queues the approved recording, stages each transfer outside the watched folders and checks the result with ffprobe. A successful single-file fetch is linked directly to the request and saved without overwriting to `~/Documents/dj`. The existing watcher handles import. A refused file from a completed fetch stays in `~/Library/Application Support/Magpie/review` for inspection. The checks verify the reported codec, MP3 bitrate and available duration against the offer. They cannot establish the original mastering quality or identify every lossy transcode.
+**Live fetch.** For a Soulseek or SoundCloud recording you have permission to download, press **Enter**, verify the selected offer and press **y** to fetch it. Any other key cancels the prompt. Preview disables fetches. Magpie queues the approved recording, stages each transfer outside the watched folders and checks the result with ffprobe. A successful single-file fetch is linked directly to the request and saved without overwriting to your singles folder. The existing watcher handles import. A refused file from a completed fetch stays in `~/Library/Application Support/Magpie/review` for inspection. The checks verify the reported codec, MP3 bitrate and available duration against the offer. They cannot establish the original mastering quality or identify every lossy transcode.
 
 Opening a page or saving a bookmark never marks a track acquired. For a browser download, keep Magpie open to detect the file as described below. If tags do not match, move the music into the appropriate folder and use **m** on the discovery to match the file.
 
@@ -146,11 +157,11 @@ Opening a page or saving a bookmark never marks a track acquired. For a browser 
 
 Configure slskd in Rekord Ripper and verify the connection with `rekord-ripper shop --backend soulseek "artist title"`. Magpie uses Rekord Ripper’s stored credentials. Leave secrets out of this project.
 
-The remote sharing commands call the server **sky** throughout the interface. These commands assume a Linux server you administer, SSH key access, and a matching storage layout. Set `MAGPIE_SSH_HOST` to a hostname or SSH alias in your local Cargo configuration. Review the server helper and adapt its mount, group, API address and slskd configuration paths before installing it. The optional `magpie sky` tunnel assumes the specific container addresses in `src/main.rs`. A normal local library workflow works without a server.
+The remote sharing commands call the server **sky** throughout the interface. These commands assume a Linux server you administer, SSH key access, and a matching storage layout. Enter a hostname or SSH alias in `magpie setup` to enable those commands. Your local folder names map to the remote shares `dj` and `albums`. Review the server helper and adapt its mount, group, API address and slskd configuration paths before installing it. The optional `magpie sky` tunnel assumes the specific container addresses in `src/main.rs`. A normal local library workflow works without a server.
 
 ### Share music from this Mac
 
-**Files published with this command are available to other Soulseek users.** The two shares include supported audio in `~/Documents/dj` and `~/Documents/albums`, including nested folders. Hidden entries, symlinks and non-audio extensions are skipped. File names, folder names and embedded tags remain intact. The Excluded tab applies to the acquisition queue only. Make sure each file is intended for sharing.
+**Files published with this command are available to other Soulseek users.** The two shares include supported audio in your singles and albums folders, including nested folders. Hidden entries, symlinks and non-audio extensions are skipped. File names, folder names and embedded tags remain intact. The Excluded tab applies to the acquisition queue only. Make sure each file is intended for sharing.
 
 ```sh
 magpie share --status    # Check verified files, slskd counts and disk space
@@ -175,12 +186,12 @@ Sky uses the `sky-music` volume at `/mnt/sky-music`. The server helper in [ops/m
 
 ## What gets imported
 
-- The scanner checks `~/Documents/dj` and `~/Documents/albums` recursively about every five seconds. New audio in either location is eligible even without a corresponding like or shared link. Save singles to the first folder and extracted album folders to the second. There is no need for date folders.
+- The scanner checks your singles and albums folders recursively about every five seconds. New audio in either location is eligible even without a corresponding like or shared link. Save singles to the first folder and extracted album folders to the second. There is no need for date folders.
 - Existing files missing from the collection or every numbered All playlist start in **Review**. Leave them in **Downloaded** for review, approve individual tracks or approve a tagged album. Possible moves stay out of automatic imports. Use **Library → Moved** to inspect them and relocate them in Rekordbox.
-- In live mode Magpie also checks `~/Downloads` for files and folders created since the first inventory. A unique artist and title match can move a stable download into `Documents/dj`. Magpie also checks long, distinctive titles where the artist credit moved into the title, or an untagged filename adds a tempo like `175bpm`. These matches require a duration within two seconds and preserve mix names.
-- When multiple tracks in a dedicated subfolder share an album tag, a match moves the folder to `Documents/albums/<folder>` in one step. Artwork, PDFs and text files travel with it. Mixed or unfinished album folders stay in Downloads for review.
-- Moves require the same filesystem and never overwrite existing files or merge folders. If the current Rekordbox scan already references a source track, Magpie leaves that track or its entire album in place. Earlier copies remain untouched. Unzip purchases manually unless they match an approved album ZIP as described above. For ambiguous, untagged or multi-disc releases, put the full extracted release in `Documents/albums` yourself.
-- Files must be stable across two scans. Magpie checks new audio for decoding errors, adds missing Collection entries, and fills the highest numbered top-level `all N` playlist. At 1,000 entries, the next track starts `all N+1`. Tracks in earlier All playlists stay there.
+- In live mode Magpie also checks your configured Downloads folder for files and folders created since the first inventory. A unique artist and title match can move a stable download into your singles folder. Magpie also checks long, distinctive titles where the artist credit moved into the title, or an untagged filename adds a tempo like `175bpm`. These matches require a duration within two seconds and preserve mix names.
+- When multiple tracks in a dedicated subfolder share an album tag, a match moves the folder to your albums folder in one step. Artwork, PDFs and text files travel with it. Mixed or unfinished album folders stay in Downloads for review.
+- Moves require the same filesystem and never overwrite existing files or merge folders. If the current Rekordbox scan already references a source track, Magpie leaves that track or its entire album in place. Earlier copies remain untouched. Unzip purchases manually unless they match an approved album ZIP as described above. For ambiguous, untagged or multi-disc releases, put the full extracted release in your albums folder yourself.
+- Files must be stable across two scans. Magpie checks new audio for decoding errors, adds missing Collection entries, and fills the highest numbered playlist in your series (by default, `all N`). At 1,000 entries, the next track starts the next playlist in the series. Tracks in earlier All playlists stay there.
 - File identity and playlist membership drive imports. Discovery matching uses metadata, names and duration. It can miss aliases or confuse versions. Separate copies of the same recording can become separate Collection entries.
 
 ## Save to Magpie
@@ -212,7 +223,7 @@ A fresh database starts with 50 likes. Subsequent syncs expand the window until 
 
 ## Library
 
-Run `magpie library` for an offline check or press `l` on the dashboard. Magpie reads your current Rekordbox library and scans `~/Documents/dj` and `~/Documents/albums` recursively. It skips hidden entries and symlinks. The newest files appear first by creation time, falling back to modification time. No SoundCloud or purchase history is required.
+Run `magpie library` for an offline check or press `l` on the dashboard. Magpie reads your current Rekordbox library and scans your singles and albums folders recursively. It skips hidden entries and symlinks. The newest files appear first by creation time, falling back to modification time. No SoundCloud or purchase history is required.
 
 | View | What you see |
 | --- | --- |

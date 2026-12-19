@@ -5,7 +5,6 @@ use std::{collections::HashSet, fs, path::Path, process::Command};
 use url::Url;
 
 const BATCH: usize = 50;
-pub const PROFILE: Option<&str> = option_env!("MAGPIE_SOUNDCLOUD");
 
 #[derive(Deserialize)]
 struct Entry {

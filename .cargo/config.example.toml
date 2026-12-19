@@ -1,5 +1,0 @@
-# Copy to .cargo/config.toml and rebuild after editing. Use non-secret values only.
-[env]
-# MAGPIE_SOUNDCLOUD = "your-profile"
-MAGPIE_PLAYLIST_PREFIX = "all "
-# MAGPIE_SSH_HOST = "your-ssh-alias"

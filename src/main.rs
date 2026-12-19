@@ -5,6 +5,7 @@ mod bandcamp;
 mod batch;
 mod batch_ui;
 mod catalog;
+mod config;
 mod dashboard;
 mod discovery;
 mod downloads;
@@ -52,6 +53,12 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Set up your music folders, playlist series and optional services
+    Setup {
+        /// Show current settings without editing them
+        #[arg(long)]
+        show: bool,
+    },
     /// Inspect backup retention, protect restore points or prune expired sets
     Backups {
         #[command(subcommand)]
@@ -146,7 +153,7 @@ fn sync(
         }
         Err(err) => errors.push(format!("Shortcuts: {err}")),
     }
-    if !local && let Some(profile) = sources::PROFILE {
+    if !local && let Some(profile) = config::get().soundcloud.as_deref() {
         eprintln!("Checking @{profile}’s public likes…");
         match sources::likes(&db.known_likes()?, all, limit, profile) {
             Ok(links) => {
@@ -162,10 +169,16 @@ fn sync(
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
     let home = PathBuf::from(env::var_os("HOME").context("HOME missing")?);
     if let Some(Action::Backups { action }) = args.action {
         return backups::run(action, args.preview);
+    }
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    match config::initialize(&home, args.action.as_ref(), interactive)? {
+        config::Startup::Exit => return Ok(()),
+        config::Startup::Preview => args.preview = true,
+        config::Startup::Run => {}
     }
     if let Some(Action::Share {
         dry_run,
@@ -225,7 +238,6 @@ fn main() -> Result<()> {
             .exec()
             .into());
     }
-    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     if let Some(Action::Library {
         view,
         ref playlist,

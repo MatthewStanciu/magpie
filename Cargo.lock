@@ -1125,7 +1125,7 @@ dependencies = [
 
 [[package]]
 name = "magpie"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1140,6 +1140,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "toml",
  "url",
  "uuid",
  "zip",

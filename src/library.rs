@@ -72,8 +72,12 @@ pub struct Library {
 impl Library {
     pub fn scan(home: &Path, target: &str) -> Result<Self> {
         let mut files = vec![];
-        for folder in ["Documents/dj", "Documents/albums"] {
-            let root = home.join(folder);
+        for root in crate::config::get().roots(home) {
+            ensure!(
+                fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()),
+                "Check {} or run magpie setup",
+                root.display()
+            );
             walk(&root, &mut files).with_context(|| format!("reading {}", root.display()))?;
         }
         let db = MasterDb::open().context("opening the Rekordbox library")?;
@@ -110,15 +114,12 @@ struct Audio {
 
 pub fn music_paths(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    for folder in ["dj", "albums"] {
-        let dir = root.join(folder);
-        ensure!(
-            fs::symlink_metadata(&dir)?.is_dir(),
-            "{} must be a directory",
-            dir.display()
-        );
-        walk(&dir, &mut files)?;
-    }
+    ensure!(
+        fs::symlink_metadata(root)?.is_dir(),
+        "{} must be a directory",
+        root.display()
+    );
+    walk(root, &mut files)?;
     Ok(files.into_iter().map(|a| a.path).collect())
 }
 

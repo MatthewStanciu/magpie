@@ -211,7 +211,7 @@ pub fn run(db: &Inbox, path: &Path, home: &Path, shortcuts: &Path, preview: bool
             let needs_meta:bool=db.0.query_row("SELECT EXISTS(SELECT 1 FROM inbox LEFT JOIN details USING(id) WHERE soundcloud_id IS NOT NULL AND meta IS NULL)",[],|r|r.get(0))?;
             let known = db.known_likes()?;
             let limit = needs_meta.then_some(known.len().max(50));
-            if let Some(profile) = sources::PROFILE {
+            if let Some(profile) = crate::config::get().soundcloud.as_deref() {
                 match sources::likes(&known, false, limit, profile) {
                     Ok(v) => {
                         let new = db.save(&v)?;

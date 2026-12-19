@@ -16,33 +16,61 @@ use std::{
 };
 
 const CAP: usize = 1000;
-const PREFIX: &str = match option_env!("MAGPIE_PLAYLIST_PREFIX") {
-    Some(prefix) => prefix,
-    None => "all ",
-};
+fn prefix() -> &'static str {
+    &crate::config::get().playlist_prefix
+}
+
+fn number_in(name: &str, lower_prefix: &str) -> Option<u32> {
+    let lower = name.trim().to_lowercase();
+    let digits = lower.strip_prefix(lower_prefix)?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|n| *n > 0)
+}
 
 pub fn number(name: &str) -> Option<u32> {
-    static LOWER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| PREFIX.to_lowercase());
-    name.trim()
-        .to_lowercase()
-        .strip_prefix(LOWER.as_str())?
-        .parse()
-        .ok()
-        .filter(|n| *n > 0)
+    static LOWER: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| prefix().to_lowercase());
+    number_in(name, &LOWER)
+}
+
+fn series_for(db: &MasterDb, prefix: &str) -> Result<BTreeMap<u32, PlaylistNode>> {
+    let paths = playlists::names_by_id(db)?;
+    let lower = prefix.to_lowercase();
+    let mut lists = BTreeMap::<u32, PlaylistNode>::new();
+    for n in playlists::tree(db)? {
+        let path = paths
+            .get(&n.id)
+            .context("Missing Rekordbox playlist path")?;
+        if let Some(i) = number_in(path, &lower) {
+            ensure!(
+                !n.folder && !n.smart && !n.name.contains('/'),
+                "{path} isn't a regular playlist with an unambiguous path"
+            );
+            if let Some(first) = lists.values().next() {
+                ensure!(first.parent == n.parent, "Multiple folders match {prefix}N");
+            }
+            ensure!(lists.insert(i, n).is_none(), "Ambiguous {prefix}{i}");
+        }
+    }
+    ensure!(
+        !lists.is_empty(),
+        "No {prefix}N playlist found. Check the name and folder with magpie setup"
+    );
+    Ok(lists)
 }
 
 fn series(db: &MasterDb) -> Result<BTreeMap<u32, PlaylistNode>> {
-    let mut lists = BTreeMap::new();
-    for n in playlists::tree(db)? {
-        if n.parent.is_none()
-            && let Some(i) = number(&n.name)
-        {
-            ensure!(!n.folder && !n.smart, "{} isn't a regular playlist", n.name);
-            ensure!(lists.insert(i, n).is_none(), "Ambiguous {PREFIX}{i}");
-        }
+    series_for(db, prefix())
+}
+
+fn next_playlist(path_prefix: &str, list: &PlaylistNode, next: u32) -> Edit {
+    let leaf = path_prefix.rsplit('/').next().unwrap_or(path_prefix);
+    Edit::Create {
+        name: format!("{leaf}{next}"),
+        parent: list.parent.clone(),
     }
-    ensure!(!lists.is_empty(), "No top-level {PREFIX}N playlist found");
-    Ok(lists)
 }
 
 pub fn latest(db: &MasterDb) -> Result<(u32, PlaylistNode)> {
@@ -89,13 +117,7 @@ fn append(db: &MasterDb, ids: Vec<String>, cap: usize) -> Result<()> {
         let count:usize=db.conn.query_row("SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID=?1 AND coalesce(rb_local_deleted,0)=0",[&list.id],|r|r.get::<_,u32>(0))? as usize;
         if count >= cap {
             let next = n.checked_add(1).context("playlist number overflow")?;
-            write_edit(
-                db,
-                Edit::Create {
-                    name: format!("{PREFIX}{next}"),
-                    parent: None,
-                },
-            )?;
+            write_edit(db, next_playlist(prefix(), &list, next))?;
             ensure!(latest(db)?.0 == next, "Could not verify new playlist");
             continue;
         }
@@ -152,9 +174,10 @@ pub fn apply(
         let result = (|| -> Result<String> {
             let canonical = fs::canonicalize(path)?;
             ensure!(
-                ["dj", "albums"]
+                crate::config::get()
+                    .roots(home)
                     .iter()
-                    .any(|root| canonical.starts_with(home.join("Documents").join(root))),
+                    .any(|root| canonical.starts_with(root)),
                 "Outside music folders"
             );
             ensure!(stamp(path)? == *expected, "File changed before import");
@@ -221,16 +244,42 @@ mod tests {
     use super::*;
     #[test]
     fn precise_names() {
-        assert_eq!(number(&format!("{PREFIX}12")), Some(12));
-        assert_eq!(number(&format!("{}12", PREFIX.to_uppercase())), Some(12));
+        let prefix = prefix();
+        assert_eq!(number(&format!("{prefix}12")), Some(12));
+        assert_eq!(number(&format!("{}12", prefix.to_uppercase())), Some(12));
         for s in [
-            format!("{PREFIX}2 extras"),
-            format!("folder/{PREFIX}1"),
-            format!("{PREFIX}0"),
+            format!("{prefix}2 extras"),
+            format!("folder/{prefix}1"),
+            format!("{prefix}0"),
         ] {
             assert!(number(&s).is_none());
         }
     }
+    #[test]
+    fn nested_series_uses_only_its_own_folder_and_rolls_over_in_place() -> Result<()> {
+        let db = MasterDb {
+            conn: rusqlite::Connection::open_in_memory()?,
+            app_dir: PathBuf::new(),
+        };
+        db.conn.execute_batch(
+            "CREATE TABLE djmdPlaylist(ID TEXT,Name TEXT,ParentID TEXT,Attribute INTEGER,SmartList TEXT,Seq INTEGER,rb_local_deleted INTEGER);
+             INSERT INTO djmdPlaylist VALUES
+                ('root-list','Mix 9','root',0,'',1,0),
+                ('folder','Live','root',1,'',2,0),
+                ('a','Mix 1','folder',0,'',1,0),
+                ('b','Mix 2','folder',0,'',2,0),
+                ('c','Mix 3','folder',0,'',3,1);")?;
+        let series = series_for(&db, "Live/Mix ")?;
+        assert_eq!(series.keys().copied().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(series_for(&db, "Mix ")?.len(), 1);
+        let Edit::Create { name, parent } = next_playlist("Live/Mix ", &series[&2], 3) else {
+            panic!()
+        };
+        assert_eq!(name, "Mix 3");
+        assert_eq!(parent.as_deref(), Some("folder"));
+        Ok(())
+    }
+
     // This ignored test only operates in a disposable copy below a temporary HOME.
     #[test]
     #[ignore]
