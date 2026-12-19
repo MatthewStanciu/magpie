@@ -400,6 +400,13 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
                     }
                 },
             )?;
+            if s.soundcloud.is_some() {
+                writeln!(
+                    self.output,
+                    "Magpie starts with your {} newest public likes. Press Shift+L in the dashboard to load more.",
+                    crate::sources::BATCH
+                )?;
+            }
             writeln!(
                 self.output,
                 "\nWhere should Magpie save your music?\nPress Enter to use the folder in brackets.\n"

@@ -61,6 +61,10 @@ After a successful live filing batch is verified, Magpie applies this policy to 
 
 Magpie immediately shows the saved queue, then refreshes public SoundCloud likes if configured, checks iCloud and scans the music folders. It searches one request at a time with `rekord-ripper shop --json`. Opening a request prioritizes it after the current lookup. Results are cached for a day. A partial search keeps the successful results and retries after 15 minutes. Use **r** for an earlier retry. The first launch after upgrading refreshes older Bandcamp-only suggestions.
 
+Magpie starts with your **50 newest public SoundCloud likes**. On later launches it checks recent likes and looks farther back if it hasn't reached a saved like. The SoundCloud line shows how many likes Magpie has saved in total, how many it checked this time and how many were new.
+
+Press **Shift+L** to load up to 50 more unsaved likes, newest first. Repeat to go farther back. Magpie shows **End of public likes** when it reaches the end. To load everything at once, run `magpie sync --all`.
+
 | Tab | Contents |
 | --- | --- |
 | Wanted | Saved likes and shared links with no confident file match |
@@ -72,6 +76,7 @@ Use **Tab** or **←/→** to switch tabs, **j/k** or **↓/↑** to move, **/**
 
 | Key | Action |
 | --- | --- |
+| **Shift+L** | Load up to 50 more public SoundCloud likes |
 | **B** then **d** | Show downloads, including paused, failed and cancelled items |
 | **p** | Pause or resume downloads across sessions |
 | **Enter** or **v** on Wanted | Review sources, versions, prices and formats |
@@ -213,6 +218,7 @@ Apple Music, SoundCloud, YouTube, Bandcamp and Beatport links get a metadata loo
 ```sh
 magpie prepare           # Refresh the inventory without importing
 magpie sync              # Refresh public likes and the Shortcut folder
+magpie sync --older      # Save up to 50 more public likes, newest first
 magpie sync --limit 100  # Refresh the latest 100 likes without removing older ones
 magpie sync --all        # Request a full public likes backfill
 magpie sync --local      # Read only the Shortcut folder
@@ -221,7 +227,7 @@ magpie inbox             # Browse all saved discoveries offline
 magpie list              # Print all discoveries
 ```
 
-A fresh database starts with 50 likes. Subsequent syncs expand the window until a known like appears. Saved discoveries survive unlikes. The database is `~/Library/Application Support/Magpie/library.sqlite`. Use `--shortcuts DIRECTORY` for another input folder. **`--db PATH` only changes Magpie's own database.** Use `--preview` to protect the music folders and Rekordbox during testing.
+Saved discoveries survive unlikes. The database is `~/Library/Application Support/Magpie/library.sqlite`. Use `--shortcuts DIRECTORY` for another input folder. **`--db PATH` only changes Magpie's own database.** Use `--preview` to protect the music folders and Rekordbox during testing.
 
 ## Library
 

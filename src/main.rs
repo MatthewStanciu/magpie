@@ -116,11 +116,15 @@ enum Action {
         #[arg(long, conflicts_with_all=["list","view"])]
         json: bool,
     },
-    /// Refresh public likes and shared links
+    /// Refresh shared links and the newest 50 public likes. On later syncs,
+    /// keep looking back until a saved like appears or the list ends.
     Sync {
         /// Only check the latest N public likes, even if some were seen before
         #[arg(long, conflicts_with_all = ["all", "local"])]
         limit: Option<std::num::NonZeroUsize>,
+        /// Load up to 50 more public likes you haven't saved yet
+        #[arg(long, conflicts_with_all = ["all", "local", "limit"])]
+        older: bool,
         /// Backfill all public likes
         #[arg(long, conflicts_with = "local")]
         all: bool,
@@ -136,13 +140,7 @@ enum Action {
     Add { url: String },
 }
 
-fn sync(
-    db: &mut Inbox,
-    dir: &std::path::Path,
-    all: bool,
-    local: bool,
-    limit: Option<usize>,
-) -> Result<String> {
+fn sync(db: &mut Inbox, dir: &std::path::Path, mode: Option<sources::LikeMode>) -> Result<String> {
     let mut summary = vec![];
     let mut errors = vec![];
     match sources::shortcuts(dir) {
@@ -153,14 +151,22 @@ fn sync(
         }
         Err(err) => errors.push(format!("Shortcuts: {err}")),
     }
-    if !local && let Some(profile) = config::get().soundcloud.as_deref() {
-        eprintln!("Checking @{profile}’s public likes…");
-        match sources::likes(&db.known_likes()?, all, limit, profile) {
-            Ok(links) => {
-                let n = db.save(&links)?;
-                summary.push(format!("{n} new from {} likes", links.len()));
+    if let Some(mode) = mode {
+        if let Some(profile) = config::get().soundcloud.as_deref() {
+            eprintln!("Checking @{profile}’s public likes…");
+            match sources::sync_likes(db, profile, mode) {
+                Ok(report) => {
+                    let hint = if report.exhausted {
+                        "End of public likes"
+                    } else {
+                        "Load more with magpie sync --older"
+                    };
+                    summary.push(format!("SoundCloud · {} · {hint}", report.summary()));
+                }
+                Err(err) => errors.push(format!("SoundCloud: {err:#}")),
             }
-            Err(err) => errors.push(format!("SoundCloud: {err:#}")),
+        } else {
+            summary.push("SoundCloud is off. Run magpie setup to connect a profile.".into());
         }
     }
     let message = summary.join(" · ");
@@ -331,11 +337,25 @@ fn main() -> Result<()> {
             );
             return Ok(());
         }
-        Some(Action::Sync { all, local, limit }) => {
-            println!(
-                "{}",
-                sync(&mut db, &dir, all, local, limit.map(Into::into))?
-            );
+        Some(Action::Sync {
+            all,
+            local,
+            limit,
+            older,
+        }) => {
+            use sources::LikeMode;
+            let mode = if local {
+                None
+            } else if older {
+                Some(LikeMode::Older)
+            } else if all {
+                Some(LikeMode::All)
+            } else if let Some(n) = limit {
+                Some(LikeMode::Latest(n.get()))
+            } else {
+                Some(LikeMode::Recent)
+            };
+            println!("{}", sync(&mut db, &dir, mode)?);
             return Ok(());
         }
         None if interactive => {

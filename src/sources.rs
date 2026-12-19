@@ -1,10 +1,10 @@
-use crate::inbox::Link;
+use crate::inbox::{Inbox, Link};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{collections::HashSet, fs, path::Path, process::Command};
 use url::Url;
 
-const BATCH: usize = 50;
+pub const BATCH: usize = 50;
 
 #[derive(Deserialize)]
 struct Entry {
@@ -80,38 +80,98 @@ fn fetch(profile: &str, end: Option<usize>) -> Result<Vec<Link>> {
     Ok(links)
 }
 
-pub fn likes(
-    known: &HashSet<String>,
-    all: bool,
-    limit: Option<usize>,
-    profile: &str,
-) -> Result<Vec<Link>> {
-    collect_likes(known, all, limit, |end| fetch(profile, end))
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LikeMode {
+    Recent,
+    Older,
+    Latest(usize),
+    All,
 }
 
-// Expand the window only if a previous sync exists and all recent likes are new.
-// Keep the latest complete result, so offset shifts never splice two snapshots.
+pub struct LikeReport {
+    pub saved: usize,
+    pub added: usize,
+    pub checked: usize,
+    pub exhausted: bool,
+}
+
+impl LikeReport {
+    pub fn summary(&self) -> String {
+        format!(
+            "{} saved · {} checked · {} new",
+            self.saved, self.checked, self.added
+        )
+    }
+}
+
+pub fn sync_likes(db: &mut Inbox, profile: &str, mode: LikeMode) -> Result<LikeReport> {
+    let known = db.known_likes()?;
+    let needs_meta = mode == LikeMode::Recent
+        && db.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM inbox LEFT JOIN details USING(id)
+         WHERE soundcloud_id IS NOT NULL AND meta IS NULL)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    let minimum = if needs_meta { known.len() } else { 0 };
+    let (links, exhausted) = collect_likes(&known, mode, minimum, |end| fetch(profile, end))?;
+    db.save(&links)?;
+    let saved = db.known_likes()?.len();
+    Ok(LikeReport {
+        saved,
+        added: saved.saturating_sub(known.len()),
+        checked: links.len(),
+        exhausted,
+    })
+}
+
+// Read a complete newest-first prefix so changes to the live list between
+// requests can't shift offsets or put a backfilled page above newer likes.
 fn collect_likes(
     known: &HashSet<String>,
-    all: bool,
-    limit: Option<usize>,
+    mode: LikeMode,
+    minimum: usize,
     mut read: impl FnMut(Option<usize>) -> Result<Vec<Link>>,
-) -> Result<Vec<Link>> {
-    if all || limit.is_some() {
-        return read(limit);
-    }
-    let mut end = BATCH;
+) -> Result<(Vec<Link>, bool)> {
+    let mut end = match mode {
+        LikeMode::All => return Ok((read(None)?, true)),
+        LikeMode::Latest(n) => {
+            let links = read(Some(n))?;
+            let exhausted = links.len() < n;
+            return Ok((links, exhausted));
+        }
+        LikeMode::Recent => BATCH.max(minimum),
+        LikeMode::Older => known
+            .len()
+            .checked_add(BATCH + 1)
+            .context("too many likes")?,
+    };
     loop {
-        let batch = read(Some(end))?;
-        if known.is_empty()
-            || batch.len() < end
-            || batch.iter().any(|l| {
-                l.soundcloud_id
+        let mut batch = read(Some(end))?;
+        let exhausted = batch.len() < end;
+        if mode == LikeMode::Older {
+            // Count unique unsaved IDs, not offsets. A removed like or a
+            // repeated result shouldn't consume one of the 50 slots.
+            let mut unseen = HashSet::new();
+            if let Some(extra) = batch.iter().position(|link| {
+                link.soundcloud_id.as_ref().is_some_and(|id| {
+                    !known.contains(id) && unseen.insert(id) && unseen.len() > BATCH
+                })
+            }) {
+                batch.truncate(extra);
+                return Ok((batch, false));
+            }
+        } else if known.is_empty()
+            || batch.iter().any(|link| {
+                link.soundcloud_id
                     .as_ref()
                     .is_some_and(|id| known.contains(id))
             })
         {
-            return Ok(batch);
+            return Ok((batch, exhausted));
+        }
+        if exhausted {
+            return Ok((batch, true));
         }
         end = end.checked_mul(2).context("too many likes")?;
     }
@@ -153,7 +213,6 @@ pub fn shortcuts(dir: &Path) -> Result<(Vec<Link>, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inbox::Inbox;
     use rusqlite::Connection;
 
     #[test]
@@ -170,20 +229,74 @@ mod tests {
                 })
                 .collect())
         };
-        let first = collect_likes(&HashSet::new(), false, None, &mut read)?;
+        let first = collect_likes(&HashSet::new(), LikeMode::Recent, 0, &mut read)?.0;
         assert_eq!(first.len(), 50);
         let known = HashSet::from(["track:67".to_string()]);
-        assert_eq!(collect_likes(&known, false, None, &mut read)?.len(), 100);
-        assert_eq!(collect_likes(&known, true, None, &mut read)?.len(), 125);
         assert_eq!(
-            collect_likes(&known, false, Some(100), &mut read)?.len(),
+            collect_likes(&known, LikeMode::Recent, 0, &mut read)?
+                .0
+                .len(),
             100
         );
-        assert_eq!(collect_likes(&known, false, Some(10), &mut read)?.len(), 10);
+        assert_eq!(
+            collect_likes(&known, LikeMode::All, 0, &mut read)?.0.len(),
+            125
+        );
+        assert_eq!(
+            collect_likes(&known, LikeMode::Latest(100), 0, &mut read)?
+                .0
+                .len(),
+            100
+        );
+        assert_eq!(
+            collect_likes(&known, LikeMode::Latest(10), 0, &mut read)?
+                .0
+                .len(),
+            10
+        );
         assert_eq!(
             calls,
             [Some(50), Some(50), Some(100), None, Some(100), Some(10)]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn older_likes_page_by_unsaved_id_and_stop_at_the_end() -> Result<()> {
+        let mut db = Inbox::init(Connection::open_in_memory()?)?;
+        let read = |end: Option<usize>| -> Result<Vec<Link>> {
+            // The saved like 0 disappeared, 51 appeared twice and 1 is new.
+            std::iter::once(51)
+                .chain(1..=120)
+                .take(end.unwrap())
+                .map(|n| {
+                    let mut link = Link::parse(&format!("https://soundcloud.com/a/{n}"))?;
+                    link.soundcloud_id = Some(format!("track:{n}"));
+                    link.title = n.to_string();
+                    Ok(link)
+                })
+                .collect()
+        };
+        let mut known: HashSet<_> = std::iter::once(0)
+            .chain(2..=50)
+            .map(|n| format!("track:{n}"))
+            .collect();
+        let (page, exhausted) = collect_likes(&known, LikeMode::Older, 0, read)?;
+        assert!(!exhausted);
+        assert_eq!(page.last().unwrap().title, "99");
+        db.save(&page)?;
+        known.extend(db.known_likes()?);
+        assert_eq!(known.len(), 100);
+
+        let (page, exhausted) = collect_likes(&known, LikeMode::Older, 0, read)?;
+        assert!(exhausted);
+        assert_eq!(db.save(&page)?, 21);
+        let items = db.items()?;
+        assert_eq!(items[0].title, "51");
+        assert_eq!(items.last().unwrap().title, "120");
+        let (again, exhausted) = collect_likes(&db.known_likes()?, LikeMode::Older, 0, read)?;
+        assert!(exhausted);
+        assert_eq!(db.save(&again)?, 0);
         Ok(())
     }
 

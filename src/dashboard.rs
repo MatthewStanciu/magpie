@@ -4,7 +4,7 @@ use crate::{
     library::{Library, TARGET, View},
     library_ui, offers_ui,
     queue::{self, Group, Row},
-    session::Status,
+    session::{LikeLoader, Status},
     sources::plain,
     transfers::Scheduler,
 };
@@ -220,10 +220,11 @@ pub fn run(
     rx: Receiver<Status>,
     worker: &JoinHandle<Result<()>>,
     priority: &AtomicI64,
+    mut likes: Option<LikeLoader>,
 ) -> Result<()> {
     let mut status = [
         "Scanning files…".to_owned(),
-        "Syncing likes…".into(),
+        "Checking offers…".into(),
         String::new(),
     ];
     let mut version_seen = version(db)?;
@@ -240,6 +241,9 @@ pub fn run(
     ratatui::run(|term| -> Result<()> {
         loop {
             let mut redraw = false;
+            if let Some(loader) = &mut likes {
+                loader.poll();
+            }
             for (i, text) in rx.try_iter() {
                 status[i] = text;
                 redraw = true
@@ -301,7 +305,8 @@ pub fn run(
             state.select(Some(pos));
             let current = indices.get(pos).map(|&i| &rows[i]);
             term.draw(|f|{
-                let [head,body,detail,footer]=Layout::vertical([Constraint::Length(5),Constraint::Min(1),Constraint::Length(6),Constraint::Length(3)]).margin(1).areas(f.area());
+                let height=if likes.is_some(){6}else{5};
+                let [head,body,detail,footer]=Layout::vertical([Constraint::Length(height),Constraint::Min(1),Constraint::Length(6),Constraint::Length(3)]).margin(1).areas(f.area());
                 let title=if preview{"MAGPIE   PREVIEW"}else{"MAGPIE   AUTO-IMPORT ON"};
                 let tabs=TABS.iter().enumerate().map(|(i,(g,name))|{
                     let text=format!(" {name} {} ",rows.iter().filter(|r|r.group==*g).count());
@@ -309,11 +314,15 @@ pub fn run(
                 }).collect::<Vec<_>>();
                 let fetching=current.and_then(|r|r.request.as_ref()).and_then(|r|job.live(r.item.id)).map(|j|j.status());
                 let log=if !message.is_empty(){&message}else if let Some(f)=&fetching{f}else if !status[2].is_empty(){&status[2]}else{&status[1]};
-                f.render_widget(Paragraph::new(vec![
+                let mut header = vec![
                     Line::from(vec![title.bold().light_cyan(),"   ".into(),status[0].as_str().into()]),
                     Line::from(tabs),Line::from(job.summary().light_cyan()),Line::from(plain(log).light_yellow()),
                     Line::from(if filter.is_empty(){format!("{} items   ·   / search   ·   l library",indices.len())}else{format!("{} matches   /{filter}   Esc clear",indices.len())}).gray()
-                ]),head);
+                ];
+                if let Some(loader) = &likes {
+                    header.insert(2, Line::from(vec!["SoundCloud   ".light_cyan(), loader.label.as_str().into()]));
+                }
+                f.render_widget(Paragraph::new(header),head);
                 if let Some(r)=current{
                     let list=List::new(indices.iter().map(|&i|{
                         let row=&rows[i];
@@ -425,6 +434,13 @@ pub fn run(
             match key.code {
                 Key::Esc if !filter.is_empty() => filter.clear(),
                 Key::Char('q') | Key::Esc => break,
+                Key::Char('L') => {
+                    if let Some(loader) = &mut likes {
+                        loader.load();
+                    } else {
+                        message = "Run magpie setup to connect a SoundCloud profile.".into();
+                    }
+                }
                 Key::Char('p') => message = job.toggle_pause(db).unwrap_or_else(|e| e.to_string()),
                 Key::Char('B') => {
                     match crate::batch_ui::show(term, db, home, preview, &mut job) {

@@ -4,12 +4,13 @@ use crate::{
     downloads::Downloads,
     inbox::Inbox,
     queue::{self, Group},
-    shop, sources,
+    shop,
+    sources::{self, LikeMode, LikeReport},
 };
 use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -35,6 +36,75 @@ fn ingest(db: &mut Inbox, dir: &Path) -> Result<usize> {
 
 fn open(path: &Path) -> Result<Inbox> {
     Inbox::init(Connection::open(path)?)
+}
+
+// Keep paging independent of offer lookups. At most one likes request
+// can be in flight, even if the user holds down the key.
+pub struct LikeLoader {
+    path: PathBuf,
+    profile: &'static str,
+    job: Option<thread::JoinHandle<Result<LikeReport>>>,
+    next: Option<LikeMode>,
+    pub label: String,
+}
+
+impl LikeLoader {
+    fn start(path: &Path) -> Option<Self> {
+        let profile = crate::config::get().soundcloud.as_deref()?;
+        let mut loader = Self {
+            path: path.to_owned(),
+            profile,
+            job: None,
+            next: Some(LikeMode::Recent),
+            label: String::new(),
+        };
+        loader.load();
+        Some(loader)
+    }
+
+    pub fn load(&mut self) {
+        let Some(mode) = self.next else { return };
+        if self.job.is_some() {
+            return;
+        }
+        let (path, profile) = (self.path.clone(), self.profile);
+        self.label = if mode == LikeMode::Recent {
+            "Checking recent likes…".into()
+        } else {
+            "Loading older likes…".into()
+        };
+        self.job = Some(thread::spawn(move || {
+            sources::sync_likes(&mut open(&path)?, profile, mode)
+        }));
+    }
+
+    pub fn poll(&mut self) {
+        if !self
+            .job
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+        {
+            return;
+        }
+        let result = self
+            .job
+            .take()
+            .unwrap()
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Sync stopped")));
+        self.label = match result {
+            Ok(report) => {
+                self.next = (!report.exhausted).then_some(LikeMode::Older);
+                let action = if report.exhausted {
+                    "End of public likes".into()
+                } else {
+                    format!("Shift+L load {} more", sources::BATCH)
+                };
+                format!("{} · {action}", report.summary())
+            }
+            Err(e) => format!("Shift+L retry · {}", sources::plain(&e.to_string())),
+        };
+    }
 }
 
 // An old flat Bandcamp album listing can have a title and no artist.
@@ -203,23 +273,12 @@ pub fn run(db: &Inbox, path: &Path, home: &Path, shortcuts: &Path, preview: bool
     };
     let priority = Arc::new(AtomicI64::new(0));
     let selected = priority.clone();
+    let likes = LikeLoader::start(path);
     let net_done = done.clone();
     let path = path.to_owned();
     thread::spawn(move || {
         let result = (|| -> Result<()> {
-            let mut db = open(&path)?;
-            let needs_meta:bool=db.0.query_row("SELECT EXISTS(SELECT 1 FROM inbox LEFT JOIN details USING(id) WHERE soundcloud_id IS NOT NULL AND meta IS NULL)",[],|r|r.get(0))?;
-            let known = db.known_likes()?;
-            let limit = needs_meta.then_some(known.len().max(50));
-            if let Some(profile) = crate::config::get().soundcloud.as_deref() {
-                match sources::likes(&known, false, limit, profile) {
-                    Ok(v) => {
-                        let new = db.save(&v)?;
-                        say(&tx, 1, format!("{new} new likes"));
-                    }
-                    Err(e) => say(&tx, 2, format!("SoundCloud: {e}")),
-                }
-            }
+            let db = open(&path)?;
             let mut idle = false;
             while !net_done.load(Ordering::Acquire) {
                 if catalog::setting(&db, "baseline")?.is_none() {
@@ -245,7 +304,7 @@ pub fn run(db: &Inbox, path: &Path, home: &Path, shortcuts: &Path, preview: bool
             say(&tx, 1, format!("Lookup paused · {e:#}"))
         }
     });
-    let result = crate::dashboard::run(db, home, preview, rx, &worker, &priority);
+    let result = crate::dashboard::run(db, home, preview, rx, &worker, &priority, likes);
     done.store(true, Ordering::Release);
     let _ = stop.send(());
     worker
