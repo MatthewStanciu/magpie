@@ -244,7 +244,7 @@ fn playlist(example: &str) -> Result<String> {
     validate_prefix(prefix)?;
     ensure!(
         example[prefix.len()..].parse::<u32>().is_ok_and(|n| n > 0),
-        "Enter a playlist ending in a positive number, such as All 1"
+        "Choose a playlist whose name ends in a number, like All 1 or DJ/All 1."
     );
     Ok(prefix.to_owned())
 }
@@ -364,7 +364,11 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
         parse: impl Fn(&str) -> Result<T>,
     ) -> Result<T> {
         loop {
-            write!(self.output, "{prompt} [{default}] > ")?;
+            if default.is_empty() {
+                write!(self.output, "{prompt} > ")?;
+            } else {
+                write!(self.output, "{prompt} [{default}] > ")?;
+            }
             self.output.flush()?;
             let mut line = String::new();
             ensure!(self.input.read_line(&mut line)? > 0, "Setup cancelled");
@@ -411,23 +415,27 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
             }
             writeln!(
                 self.output,
-                "\nMagpie adds tracks to your Rekordbox Collection."
+                "\nMagpie automatically adds new tracks to your Rekordbox collection."
             )?;
-            let default = if let Some(prefix) = &s.playlist_prefix {
+            if let Some(prefix) = &s.playlist_prefix {
                 writeln!(
                     self.output,
-                    "Press Enter to keep this playlist or type - for Collection only."
+                    "It also adds them to the highest-numbered playlist in this series.\n\
+                     {prefix}1, {prefix}2, …\n\n\
+                     Press Enter to keep this series, type another playlist name,\n\
+                     or type - to add tracks to your collection only.\n"
                 )?;
-                format!("{prefix}1")
             } else {
                 writeln!(
                     self.output,
-                    "Press Enter to skip playlists, or enter a name like All 1 or DJ/All 1."
+                    "Would you like Magpie to add them to a playlist too?\n\n\
+                     Type a numbered playlist name like All 1, or press Enter to skip.\n"
                 )?;
-                "Collection only".into()
-            };
-            s.playlist_prefix = self.ask("Playlist (optional)", &default, |v| {
-                if v == "-" || v.eq_ignore_ascii_case("collection only") {
+            }
+            s.playlist_prefix = self.ask("Playlist name", "", |v| {
+                if v.is_empty() {
+                    Ok(s.playlist_prefix.clone())
+                } else if v == "-" || v.eq_ignore_ascii_case("collection only") {
                     Ok(None)
                 } else {
                     resolve_series(v, &series).map(Some)
@@ -438,11 +446,11 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
             {
                 writeln!(
                     self.output,
-                    "Could not verify this series. Make sure {prefix}1 exists in Rekordbox before importing."
+                    "Magpie couldn’t find a matching playlist. Check the name in Rekordbox before importing."
                 )?;
             }
             s.ssh_host = self.ask(
-                "SSH host for remote sharing (optional)",
+                "\nSSH host for remote sharing (optional)",
                 s.ssh_host.as_deref().unwrap_or("-"),
                 |v| {
                     if v == "-" {
@@ -639,8 +647,9 @@ mod tests {
         };
         let settings = wizard.run(&home, Settings::default())?.unwrap();
         let text = String::from_utf8(wizard.output)?;
-        assert!(text.contains("Playlist (optional) [Collection only]"));
-        assert!(!text.contains("Could not verify this series"));
+        assert!(text.contains("Would you like Magpie to add them to a playlist too?"));
+        assert!(text.contains("press Enter to skip.\n\nPlaylist name > "));
+        assert!(!text.contains("couldn’t find a matching playlist"));
         assert!(text.contains("Individual tracks [~/Documents/dj]"));
         assert!(text.contains("Albums [~/Documents/albums]"));
         assert!(text.contains("Where does your browser save downloads? [~/Downloads]"));
