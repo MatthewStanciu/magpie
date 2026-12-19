@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, BufRead, Write},
+    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
 };
@@ -67,8 +68,8 @@ impl Settings {
                 ensure!(
                     !overlap(p, other),
                     "Choose separate folders. {} overlaps {}",
-                    p.display(),
-                    other.display()
+                    display_path(home, p),
+                    display_path(home, other)
                 );
             }
             ensure!(
@@ -83,24 +84,66 @@ impl Settings {
         let [dj, albums, downloads] = self.folders(home);
         writeln!(
             out,
-            "  SoundCloud   {}",
+            "  SoundCloud          {}",
             self.soundcloud.as_deref().unwrap_or("off")
         )?;
-        writeln!(out, "  Singles      {}", dj.display())?;
-        writeln!(out, "  Albums       {}", albums.display())?;
-        writeln!(out, "  Downloads    {}", downloads.display())?;
+        writeln!(out, "  Individual tracks   {}", display_path(home, &dj))?;
+        writeln!(out, "  Albums              {}", display_path(home, &albums))?;
         writeln!(
             out,
-            "  Rekordbox    {}1, {}2, …",
+            "  Downloads           {}",
+            display_path(home, &downloads)
+        )?;
+        writeln!(
+            out,
+            "  Rekordbox           {}1, {}2, …",
             self.playlist_prefix, self.playlist_prefix
         )?;
         writeln!(
             out,
-            "  SSH host     {}",
+            "  SSH host            {}",
             self.ssh_host.as_deref().unwrap_or("off")
         )?;
+        let releases = device(&albums);
+        if let Some(incoming) = device(&downloads)
+            && [device(&dj), releases]
+                .into_iter()
+                .flatten()
+                .any(|d| d != incoming)
+        {
+            writeln!(
+                out,
+                "\nMagpie can’t move downloads between drives automatically. Choose folders on the same drive to enable automatic moves."
+            )?;
+        }
+        if let (Some(a), Some(b)) = (releases, device(home))
+            && a != b
+        {
+            writeln!(
+                out,
+                "\nTo import full Soulseek albums automatically, keep Albums on the same drive as your home folder."
+            )?;
+        }
         Ok(())
     }
+}
+
+// macOS can expose a temporary home under /var and resolve it to /private/var.
+fn display_path(home: &Path, path: &Path) -> String {
+    let relative = path
+        .strip_prefix(home)
+        .ok()
+        .or_else(|| path.strip_prefix(home.canonicalize().ok()?).ok());
+    match relative {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+// A folder that setup will create inherits its nearest existing parent's drive.
+fn device(path: &Path) -> Option<u64> {
+    path.ancestors()
+        .find_map(|p| fs::metadata(p).ok().map(|m| m.dev()))
 }
 
 fn overlap(a: &Path, b: &Path) -> bool {
@@ -116,7 +159,7 @@ fn check_path(p: &Path) -> Result<()> {
             && p.file_name().is_some()
             && !p.components().any(|c| c == Component::ParentDir)
             && !p.to_string_lossy().chars().any(char::is_control),
-        "Use an absolute folder path or ~/… without .."
+        "Enter a folder like ~/Music/Tracks or /Volumes/Music/Tracks"
     );
     Ok(())
 }
@@ -134,7 +177,7 @@ fn folder(home: &Path, input: &str) -> Result<PathBuf> {
     let mut parent = p.as_path();
     while !parent.try_exists()? {
         if let Ok(vol) = parent.strip_prefix("/Volumes") {
-            ensure!(vol.components().count() > 1, "Connect the volume first");
+            ensure!(vol.components().count() > 1, "Connect that drive first");
         }
         parent = parent.parent().context("Missing parent")?;
     }
@@ -333,7 +376,7 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
     fn run(&mut self, home: &Path, current: Settings) -> Result<Option<Settings>> {
         writeln!(
             self.output,
-            "\nMAGPIE   Setup\nEnter keeps each suggestion. Use - to disable an optional service or :q to cancel.\n"
+            "\nMAGPIE   Setup\nPress Enter to keep a default, - to turn off an optional service, or :q to cancel.\n"
         )?;
         let mut s = current;
         let series = std::mem::take(&mut self.series);
@@ -351,20 +394,20 @@ impl<R: BufRead, W: Write> Wizard<R, W> {
             )?;
             writeln!(
                 self.output,
-                "Choose separate folders. Use ~/ or an absolute path, including spaces.\nAutomatic moves require the same volume. Missing folders are created after confirmation."
+                "\nWhere should Magpie save your music?\nPress Enter to use the folder in brackets.\n"
             )?;
             for (label, path) in [
-                ("Singles", &mut s.singles),
+                ("Individual tracks", &mut s.singles),
                 ("Albums", &mut s.albums),
-                ("Browser downloads", &mut s.downloads),
+                ("Where does your browser save downloads?", &mut s.downloads),
             ] {
-                *path = self.ask(label, &home.join(&*path).to_string_lossy(), |v| {
+                *path = self.ask(label, &display_path(home, &home.join(&*path)), |v| {
                     folder(home, v)
                 })?;
             }
             writeln!(
                 self.output,
-                "Enter a numbered Rekordbox playlist, e.g. All 1 or DJ/All 1. Magpie uses the highest number in the series."
+                "\nWhich Rekordbox playlist should Magpie use?\nEnter a name like All 1 or DJ/All 1. Magpie uses the highest number in the series."
             )?;
             s.playlist_prefix = self.ask(
                 "Example playlist",
@@ -439,7 +482,7 @@ pub fn initialize(
     if matches!(action, Some(crate::Action::Setup { show: true })) {
         println!(
             "{} · {}",
-            home.join(LOCATION).display(),
+            display_path(home, &home.join(LOCATION)),
             if saved.is_some() { "saved" } else { "defaults" }
         );
         saved.unwrap_or_default().summary(home, &mut io::stdout())?;
@@ -541,6 +584,32 @@ mod tests {
         assert_eq!(resolve_series("Mix 2", &series[..1])?, "Live/Mix ");
         assert_eq!(resolve_series("archive/mix 1", &series)?, "Archive/Mix ");
         assert!(playlist("Live//Mix 1").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn folder_prompts_and_review_use_short_paths_even_with_a_home_alias() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().join("temp-home");
+        let real = dir.path().canonicalize()?.join("real-home");
+        fs::create_dir(&real)?;
+        std::os::unix::fs::symlink(&real, &home)?;
+        let mut wizard = Wizard {
+            series: vec![],
+            input: b"\n\n\n\n\n\n\n".as_slice(),
+            output: Vec::new(),
+        };
+        let settings = wizard.run(&home, Settings::default())?.unwrap();
+        let text = String::from_utf8(wizard.output)?;
+        assert!(text.contains("Individual tracks [~/Documents/dj]"));
+        assert!(text.contains("Albums [~/Documents/albums]"));
+        assert!(text.contains("Where does your browser save downloads? [~/Downloads]"));
+        assert_eq!(text.matches("~/Documents/dj").count(), 2);
+        assert!(!text.contains("temp-home") && !text.contains("real-home"));
+        assert!(!text.contains("between drives"));
+        assert_eq!(settings.singles, real.join("Documents/dj"));
+        let outside = dir.path().join("real-home-other/Music");
+        assert_eq!(display_path(&home, &outside), outside.to_string_lossy());
         Ok(())
     }
 
