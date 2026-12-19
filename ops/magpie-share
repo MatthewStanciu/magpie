@@ -1,0 +1,89 @@
+#!/bin/bash
+# Installed on sky. Only /library is mounted in slskd.
+set -euo pipefail
+umask 027
+cd /mnt/sky-music
+mountpoint -q . && test "$(findmnt -n -o LABEL -T .)" = sky-music ||
+    { echo "Music disk is not mounted" >&2; exit 1; }
+test -d library && test -d .incoming || exit 1
+test ! -L library && test ! -L .incoming || exit 1
+api() {
+    local key
+    key=$(awk '$1=="key:" {gsub(/"/, "", $2); print $2; exit}' /srv/slskd/slskd.yml)
+    test -n "$key"
+    printf "X-API-Key: %s\n" "$key" |
+      curl -q --noproxy '*' --silent --show-error --max-time 30 --header @- "$@" http://172.19.0.2:5030/api/v0/shares
+}
+case "${1:-}" in
+    inventory)
+        df -B1 --output=avail . | tail -1 | tr -d ' '
+        cd library
+        find dj albums -type f -printf '%s\t%T@\t%p\0'
+        ;;
+    receive)
+        shift
+        test "$1" = --server
+        test "${!#}" = /mnt/sky-music/.incoming/
+        exec /usr/bin/flock -n /run/lock/magpie-receive /sbin/runuser -u root -g slskd -- /usr/bin/rsync "$@"
+        ;;
+    publish)
+        exec 9>/run/lock/magpie-receive
+        flock -n 9
+        # Validate the entire batch before exposing it. No metadata files or
+        # temporary transfers ever enter the public tree.
+        cd .incoming
+        mapfile -t entries
+        (( ${#entries[@]} > 0 ))
+        for line in "${entries[@]}"; do
+            [[ "$line" =~ ^[0-9a-f]{64}'  '(dj|albums)/ ]] || exit 1
+            file=${line:66}
+            [[ "$file" != */.* && "$file" != *\\* && "$file" != *//* ]] || exit 1
+            [[ "${file,,}" =~ \.(flac|wav|wave|mp3|m4a|aif|aiff|aifc|aac|alac|ogg|opus)$ ]] || exit 1
+            [[ -f "$file" && ! -L "$file" && "$(realpath -- "$file")" == "$PWD/$file" ]] || exit 1
+        done
+        printf '%s\n' "${entries[@]}" | sha256sum --check --strict --quiet
+        for line in "${entries[@]}"; do
+            file=${line:66}
+            parent="../library/${file%/*}"
+            mkdir -p -- "$parent"
+            test "$(realpath -- "$parent")" = "/mnt/sky-music/library/${file%/*}"
+            chmod 0640 -- "$file"
+            chgrp slskd -- "$file"
+            mv -fT -- "$file" "../library/$file"
+        done
+        find ../library -type d -exec chgrp slskd {} + -exec chmod 2750 {} +
+        ;;
+    remove)
+        # Only the reviewed inventory may be pruned. Serialize with rsync
+        # and publish, and validate the entire manifest before any removal.
+        exec 9>/run/lock/magpie-receive
+        flock -n 9
+        cd library
+        test "$(realpath -- .)" = /mnt/sky-music/library
+        mapfile -t entries
+        (( ${#entries[@]} > 0 ))
+        files=()
+        for line in "${entries[@]}"; do
+            [[ "$line" =~ ^[0-9]+$'\t'[0-9]+[.][0-9]+$'\t'(dj|albums)/ ]] || exit 1
+            file=${line#*$'\t'}
+            file=${file#*$'\t'}
+            [[ "$file" != */.* && "$file" != *\\* && "$file" != *//* && "$file" != *[[:cntrl:]]* ]] || exit 1
+            [[ "${file,,}" =~ \.(flac|wav|wave|mp3|m4a|aif|aiff|aifc|aac|alac|ogg|opus)$ ]] || exit 1
+            [[ -f "$file" && ! -L "$file" && "$(realpath -- "$file")" == "$PWD/$file" ]] || exit 1
+            [[ "$(find "$file" -maxdepth 0 -type f -printf '%s\t%T@\t%p')" == "$line" ]] || exit 1
+            files+=("$file")
+        done
+        for file in "${files[@]}"; do
+            unlink -- "$file"
+        done
+        ;;
+    scan)
+        result=$(api -X PUT -o /dev/null -w '%{http_code}')
+        [[ "$result" == 204 || "$result" == 200 ]] ||
+            { echo "slskd scan returned HTTP $result" >&2; exit 1; }
+        ;;
+    status)
+        api -f
+        ;;
+    *) exit 2 ;;
+esac

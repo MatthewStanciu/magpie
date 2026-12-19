@@ -1,0 +1,30 @@
+#!/bin/bash
+# Exercise the production removal branch with GNU find on a disposable tree.
+set -euo pipefail
+base=$(mktemp -d)
+trap 'rm -rf -- "$base"' EXIT
+mkdir -p "$base/library/dj" "$base/library/albums"
+{ echo '#!/bin/bash'
+  echo 'set -euo pipefail'
+  echo 'cd "$(dirname "$0")"'
+  echo 'case "$1" in'
+  sed -n '/^    remove)/,/^        ;;/p' "$1" | sed "s@/mnt/sky-music/library@$base/library@g;s@/run/lock/magpie-receive@$base/lock@g"
+  echo 'esac'
+} > "$base/helper"
+cd "$base/library"
+name="dj/Møve it's mine.flac"
+printf a > "$name"
+printf art > "albums/art.jpg"
+printf data > "$base/private.wav"
+ln -s "$base/private.wav" dj/link.wav
+record=$(find "$name" -printf '%s\t%T@\t%p')
+for bad in 'dj/../private.wav' 'dj/link.wav' 'albums/art.jpg' '../private.wav' 'dj/.hidden.mp3' ; do
+   if printf '%s\n1\t123.0\t%s\n' "$record" "$bad" | bash ../helper remove; then exit 1; fi
+   test -f "$name"
+done
+printf changed > "$name"
+if printf '%s\n' "$record" | bash ../helper remove; then exit 1; fi
+test -f "$name"
+find "$name" -printf '%s\t%T@\t%p\n' | bash ../helper remove
+test ! -f "$name"; test -L dj/link.wav; test -f ../private.wav; test -f albums/art.jpg
+echo 'Remote removal fixture passed'

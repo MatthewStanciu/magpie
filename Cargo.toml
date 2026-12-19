@@ -1,0 +1,25 @@
+[package]
+name = "magpie"
+version = "0.9.0"
+edition = "2024"
+publish = false
+description = "On-demand DJ inbox for public SoundCloud likes and shared links"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
+rekord-ripper = "=2.1.0"
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+regex = "1"
+url = "2"
+
+tempfile = "3"
+zip = { version = "6", default-features = false, features = ["deflate"] }
+rustix = { version = "1", features = ["fs", "process"] }
+uuid = { version = "1", features = ["v5"] }

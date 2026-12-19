@@ -1,0 +1,20 @@
+/target/
+/ops/magpie-cart/batch.json
+/ops/magpie-cart/.magpie-*
+.DS_Store
+*.sqlite*
+.env
+
+# Local configuration, deployment notes and library exports
+/.cargo/config.toml
+/.cargo/config
+/README.local.md
+/ops/sky-https/
+/reports/
+.env.*
+*.db
+*.db-*
+*.log
+*.pem
+*.key
+*.shortcut

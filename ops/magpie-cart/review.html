@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Magpie · Bandcamp</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;color:#e9edf0;background:#14181d}
+body{max-width:800px;margin:6vh auto;padding:0 25px}
+h1{font-size:2rem;letter-spacing:-.04em;margin:6px 0}
+p,small{color:#b0bdc5}small{display:block;overflow-wrap:anywhere}
+b,a{color:#85e0e2}textarea{padding:12px;box-sizing:border-box;width:100%;resize:vertical;background:#20272d;border:1px solid #435058}
+button{margin:12px 7px 12px 0;padding:10px 18px;border:0;border-radius:6px;color:#14181d;font-weight:650;background:#85e0e2;cursor:pointer}
+button:disabled{opacity:.45;cursor:auto}label{display:flex;gap:12px;align-items:center;padding:14px 0;border-top:1px solid #344148}
+input{accent-color:#85e0e2;width:18px;height:18px}span{flex:1}strong{white-space:nowrap}
+</style>
+<b>MAGPIE &nbsp; / &nbsp; BANDCAMP</b>
+<h1>Review your releases</h1>
+<p>Magpie sends approved releases here. Uncheck anything you want to skip. You’ll review the final total and pay on Bandcamp.</p>
+<button id="load">Refresh from Magpie</button>
+<details><summary>Paste a list manually</summary>
+<textarea id="plan" rows="3" placeholder="Paste the Magpie cart here" aria-label="Cart from Magpie"></textarea>
+<button id="review">Review pasted list</button></details>
+<div id="items"></div>
+<p role="status" id="status"></p>
+<button hidden id="run">Add checked releases to cart</button>
+<button hidden id="stop">Stop after this item</button>
+<p>Keep this tab open. Magpie verifies your selections on a fresh Bandcamp page and retries missing releases once. Free releases and unconfirmed prices have a link for manual download. After checkout, choose FLAC and leave Magpie running.</p>
+<script type="module" src="review.js"></script>
+</html>

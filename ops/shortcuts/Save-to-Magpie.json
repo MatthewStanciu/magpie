@@ -1,0 +1,168 @@
+{
+  "WFWorkflowName": "Save to Magpie",
+  "WFWorkflowClientVersion": "3036.0.4",
+  "WFWorkflowMinimumClientVersion": 900,
+  "WFWorkflowMinimumClientVersionString": "900",
+  "WFWorkflowIcon": {
+    "WFWorkflowIconStartColor": 463140863,
+    "WFWorkflowIconGlyphNumber": 59511
+  },
+  "WFWorkflowTypes": [
+    "ActionExtension"
+  ],
+  "WFWorkflowHasShortcutInputVariables": true,
+  "WFWorkflowNoInputBehavior": {
+    "Name": "WFWorkflowNoInputBehaviorAskForInput",
+    "Parameters": {
+      "ItemClass": "WFStringContentItem",
+      "AllowMultipleSelection": false
+    }
+  },
+  "WFWorkflowInputContentItemClasses": [
+    "WFURLContentItem",
+    "WFStringContentItem",
+    "WFRichTextContentItem",
+    "WFSafariWebPageContentItem"
+  ],
+  "WFWorkflowOutputContentItemClasses": [],
+  "WFWorkflowImportQuestions": [],
+  "WFWorkflowActions": [
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.detect.link",
+      "WFWorkflowActionParameters": {
+        "WFInput": {
+          "WFSerializationType": "WFTextTokenString",
+          "Value": {
+            "string": "￼",
+            "attachmentsByRange": {
+              "{0, 1}": {
+                "Type": "ExtensionInput"
+              }
+            }
+          }
+        },
+        "UUID": "84B612CD-F393-4EA8-95EB-D64EC8D623A6"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.text.match",
+      "WFWorkflowActionParameters": {
+        "text": {
+          "WFSerializationType": "WFTextTokenString",
+          "Value": {
+            "string": "￼",
+            "attachmentsByRange": {
+              "{0, 1}": {
+                "Type": "ActionOutput",
+                "OutputUUID": "84B612CD-F393-4EA8-95EB-D64EC8D623A6",
+                "OutputName": "URLs"
+              }
+            }
+          }
+        },
+        "WFMatchTextPattern": "(?im)^https?://[^\\s]+$",
+        "WFMatchTextCaseSensitive": false,
+        "UUID": "0922784A-7640-4056-AD72-4A064D4C5278"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.repeat.each",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "FE911963-2CEB-4E0A-8EB1-B61007F3DA00",
+        "WFControlFlowMode": 0,
+        "WFInput": {
+          "WFSerializationType": "WFTextTokenAttachment",
+          "Value": {
+            "Type": "ActionOutput",
+            "OutputUUID": "0922784A-7640-4056-AD72-4A064D4C5278",
+            "OutputName": "Matches"
+          }
+        },
+        "UUID": "1E3F0A14-7C59-4CCF-974F-8ED2E9E62634"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+      "WFWorkflowActionParameters": {
+        "WFTextActionText": {
+          "WFSerializationType": "WFTextTokenString",
+          "Value": {
+            "string": "￼",
+            "attachmentsByRange": {
+              "{0, 1}": {
+                "Type": "Variable",
+                "VariableName": "Repeat Item"
+              }
+            }
+          }
+        },
+        "UUID": "5E7BC55A-63C9-4258-84D7-DBF05CBA9548"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.number.random",
+      "WFWorkflowActionParameters": {
+        "WFRandomNumberMinimum": 10000000,
+        "WFRandomNumberMaximum": 99999999,
+        "UUID": "D8FB131F-9374-492D-B3D3-957B522FC068"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.number.random",
+      "WFWorkflowActionParameters": {
+        "WFRandomNumberMinimum": 10000000,
+        "WFRandomNumberMaximum": 99999999,
+        "UUID": "3C46256B-0E99-4711-B3AD-4F5764468689"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.documentpicker.save",
+      "WFWorkflowActionParameters": {
+        "WFInput": {
+          "WFSerializationType": "WFTextTokenAttachment",
+          "Value": {
+            "Type": "ActionOutput",
+            "OutputUUID": "5E7BC55A-63C9-4258-84D7-DBF05CBA9548",
+            "OutputName": "Text"
+          }
+        },
+        "WFFileStorageService": "iCloud Drive",
+        "WFAskWhereToSave": false,
+        "WFFileDestinationPath": {
+          "WFSerializationType": "WFTextTokenString",
+          "Value": {
+            "string": "Magpie/￼-￼.txt",
+            "attachmentsByRange": {
+              "{7, 1}": {
+                "Type": "ActionOutput",
+                "OutputUUID": "D8FB131F-9374-492D-B3D3-957B522FC068",
+                "OutputName": "Random Number"
+              },
+              "{9, 1}": {
+                "Type": "ActionOutput",
+                "OutputUUID": "3C46256B-0E99-4711-B3AD-4F5764468689",
+                "OutputName": "Random Number"
+              }
+            }
+          }
+        },
+        "WFSaveFileOverwrite": false,
+        "UUID": "69575572-FAFF-499D-9020-0D5DB6124C9C"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.repeat.each",
+      "WFWorkflowActionParameters": {
+        "GroupingIdentifier": "FE911963-2CEB-4E0A-8EB1-B61007F3DA00",
+        "WFControlFlowMode": 2,
+        "UUID": "58E0A606-C629-468D-9A5B-76E1F762D1A1"
+      }
+    },
+    {
+      "WFWorkflowActionIdentifier": "is.workflow.actions.nothing",
+      "WFWorkflowActionParameters": {
+        "UUID": "18AAA364-E495-4ECF-BC0B-95CCC16CC735"
+      }
+    }
+  ]
+}

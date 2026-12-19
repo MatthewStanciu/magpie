@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Magpie Cart",
+  "version": "0.1.0",
+  "description": "Review Magpie selections and prepare a Bandcamp cart. Checkout stays manual.",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://*.bandcamp.com/*"],
+  "action": { "default_title": "Review Magpie cart" },
+  "background": { "service_worker": "open.js" }
+}
